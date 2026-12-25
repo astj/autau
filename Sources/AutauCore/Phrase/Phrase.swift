@@ -65,9 +65,10 @@ public struct Phrase: Hashable, Sendable {
         // Hasher starts from another state in each process. This is FNV-1a.
         var hash: UInt64 = 0xCBF2_9CE4_8422_2325
         func add(_ byte: UInt8) { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
-        // Coarse enough for the last digits not to matter.
+        // Moving a phrase changes the last digits, as in `sound`. Without them first, what is halfway between two steps
+        // always goes to the same one.
         func add(_ value: Double) {
-            let value = Int(clamping: (value * 100).rounded())
+            let value = Int(clamping: ((value * 1e6).rounded() / 1e4).rounded())
             for shift in stride(from: 0, to: 64, by: 8) { add(UInt8(truncatingIfNeeded: value >> shift)) }
         }
         for segment in segments {

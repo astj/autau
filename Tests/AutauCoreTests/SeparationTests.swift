@@ -151,6 +151,13 @@ struct R11Tests {
         var later = score
         for i in later.notes.indices { later.notes[i].position += 1920 }
         #expect(try seed(later) == seed(score))
+        var phrase = try #require(renderer.phrases(of: score).phrases.first)
+        phrase.segments[1].position = 234.375
+        let there = phrase.seed
+        for position in [234.375.nextUp, 234.375.nextDown, 234.375 - 1e-10] {
+            phrase.segments[1].position = position
+            #expect(phrase.seed == there)
+        }
         var other = score
         other.notes[1].tone += 1
         #expect(try seed(other) != seed(score))
