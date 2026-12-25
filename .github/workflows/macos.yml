@@ -1,0 +1,20 @@
+# Builds and tests on macOS. Only runs when started by hand.
+name: macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift build --build-tests -c release -Xswiftc -enable-testing
+      - run: swift test --skip-build -c release -Xswiftc -enable-testing
