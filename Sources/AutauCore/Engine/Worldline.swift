@@ -127,6 +127,10 @@ struct SourceSample {
     let averageF0: Double
     var peak: Float
 
+    var bytes: Int {
+        (samples.count + (harmonics?.count ?? 0)) * MemoryLayout<Float>.size + f0.count * MemoryLayout<Double>.size
+    }
+
     /// WORLDLINE-R1.1 when there is a separator, and R without one.
     init(contentsOf file: URL, separator: HarmonicSeparator? = nil) throws {
         engine = separator == nil ? .r : .r11

@@ -22,7 +22,8 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 
 - `AutauCore` は譜面・音源・合成・再生だけを持ち、Audio Unit にも画面にも依存させない。`Instrument` もホストと画面を知らない。
 - `AutauEditor` は `Instrument` と編集画面。プラグインと iPad アプリ（`app/`）が同じ画面を開くので、どちらで動いているかで分けるのは `EditorPlayer` の有無だけにする。
-- Linux でビルドされないのは、`AutauEditor` の SwiftUI を使うファイル（`EditorModel`、`EditorView`、`EditorTools`、`PianoRollView`、`VoiceView`）、`Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行、`app/`。計算や判断はここに置かず、`PianoRollLayout` のように Linux でもテストできる側に置く。
+- iPad の AUv3 は `AutauUnit` と `CAudioUnitV3`、拡張とホスト役は `app/`。Mac の v2 と種別・保存する状態を揃える（design.md 6 章）。
+- Linux でビルドされないのは、`AutauEditor` の SwiftUI を使うファイル（`EditorModel`、`EditorView`、`EditorTools`、`PianoRollView`、`VoiceView`）、`Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行、`AutauUnit` と `CAudioUnitV3` の中身、`app/`。計算や判断はここに置かず、`PianoRollLayout` のように Linux でもテストできる側に置く。
 - 合成エンジン（C/C++）は worldline-kit を直し、`Package.swift` の `revision` を上げる。手元で試すときは `swift package edit worldline-kit --path <フォルダ>`。
 - 音は OpenUtau（WORLDLINE-R）に合わせる。変えるときは意図した違いとして design.md に書く。
 - .NET の `Math.Round` は偶数丸めなので、移植では `.rounded(.toNearestOrEven)` を使う。
@@ -41,7 +42,7 @@ swift test --skip-build -c release -Xswiftc -enable-testing
 - 読み込みを変えたら `AUTAU_DAMAGE=<件数>` を付けて、壊れたファイルのテストを増やす。
 - 合成や音素化を変えたら、OpenUtau 本体とも比べる（[tools/reference](tools/reference/README.md)）。普段のテストは、リポジトリにある 6 曲分の値だけを見る。
 - Mac で組み立てて確かめる: `tools/build-component.sh --install && auval -v aumu utau Astj && swift tools/check-view.swift`
-- iPad アプリを組み立ててシミュレータで開く: `tools/run-ipad-app.sh <UDID> [-song plain]`（曲の名前は `SampleSongs`）
+- iPad アプリを組み立ててシミュレータで開く: `tools/run-ipad-app.sh <UDID> [-song plain]`（曲の名前は `SampleSongs`）。AUv3 はホスト役で開く: `tools/run-ipad-app.sh --host <UDID>`
 - macOS の CI: `gh api -X POST repos/astj/autau/actions/workflows/macos.yml/dispatches -f ref=main`
 
 ## 画面の名前

@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "AutauEditor", targets: ["AutauEditor"]),
         .library(name: "AutauTestKit", targets: ["AutauTestKit"]),
         .library(name: "CRenderKernel", targets: ["CRenderKernel"]),
+        .library(name: "AutauUnit", targets: ["AutauUnit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
@@ -38,6 +39,10 @@ let package = Package(
         ),
         .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
         .target(name: "AutauPlugin", dependencies: ["AutauEditor", "CAppleAudio", "CAudioUnit"]),
+        // The Audio Unit of version 3, for an app extension; see app/. Empty where there is no Mac or iPad.
+        .target(name: "CAudioUnitV3", dependencies: ["CRenderKernel"]),
+        .target(name: "AutauUnit", dependencies: ["AutauCore", "AutauEditor", "CAudioUnitV3", "CRenderKernel"]),
+        .testTarget(name: "AutauUnitTests", dependencies: ["AutauCore", "AutauEditor", "AutauTestKit", "AutauUnit"]),
         // The network of WORLDLINE-R1.1. Not part of the Audio Unit, and ONNX Runtime itself is not included.
         .target(name: "COnnxRuntime", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
         .target(name: "AutauOnnx", dependencies: ["AutauCore", "COnnxRuntime"]),

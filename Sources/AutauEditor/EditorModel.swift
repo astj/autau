@@ -3,6 +3,7 @@ import AutauCore
 import CRenderKernel
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Plays the song where no host does.
 @MainActor
@@ -27,6 +28,9 @@ public final class EditorModel: ObservableObject {
         var isTempoWrong = false
         var canUndo = false
         var canRedo = false
+        var unread: Instrument.UnreadState?
+        /// The host plays but does not say where it is.
+        var isPositionMissing = false
     }
 
     public let instrument: Instrument
@@ -57,6 +61,10 @@ public final class EditorModel: ObservableObject {
     @Published var parts: [Score] = []
     /// Takes songs that are read from files, where they should not replace this one.
     public var openScore: ((Score) -> Void)?
+    /// What to do about a voicebank that is gone.
+    public var voicebankAdvice = ""
+    /// Asks whether the host leaves out where it plays.
+    public var isPositionMissing: (() -> Bool)?
     /// Goes up with each song that is opened here.
     @Published private(set) var openedSongs = 0
 
@@ -107,7 +115,9 @@ public final class EditorModel: ObservableObject {
         case .failed(let error):
             status.voicebank = "読めません"
             status.isVoicebankMissing = true
-            status.error = "音源「\(document.voicebankPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")」を読めません: \(error)"
+            let path = document.voicebankPath ?? "", name = URL(fileURLWithPath: path).lastPathComponent
+            status.error = FileManager.default.fileExists(atPath: path) ? "音源「\(name)」を読めません: \(error)"
+                : "音源「\(name)」が見つかりません。\(voicebankAdvice)"
         }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
@@ -119,6 +129,8 @@ public final class EditorModel: ObservableObject {
         status.isTempoWrong = kernel.is_tempo_wrong
         status.canUndo = instrument.canUndo
         status.canRedo = instrument.canRedo
+        status.unread = instrument.unread
+        status.isPositionMissing = isPositionMissing?() ?? false
         if status != self.status { self.status = status }
         if status.isPlaying, player != nil, kernel.seconds > songEnd + 0.5 { player?.stop() }
     }
@@ -272,6 +284,9 @@ public final class EditorModel: ObservableObject {
         instrument.setVoicebank(path: url.path)
         refresh()
     }
+
+    /// Of the files that `openSong` reads from anywhere.
+    public static var songTypes: [UTType] { SongFile.extensions.compactMap { UTType(filenameExtension: $0) } }
 
     /// Reads a UST, USTX or MIDI file. Asks which part to take when there are several.
     public func openSong(_ url: URL) {

@@ -27,6 +27,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var current: URL?
 
     private let instrument = Instrument()
+    /// For the Audio Unit.
+    private let shared = SharedLibrary()
     private var saved: Instrument.Document?
     private var saving: AnyCancellable?
     /// Goes up with each song that is opened.
@@ -49,6 +51,15 @@ final class Workspace: ObservableObject {
     func refresh() {
         songs = library?.listSongs() ?? []
         voicebanks = library?.listVoicebanks() ?? []
+        share()
+    }
+
+    private func share(voicebanks: Bool = true) {
+        guard let library, let shared else { return }
+        shared.update(from: library, voicebanks: voicebanks) { [weak self] error in
+            guard let error else { return }
+            Task { @MainActor in self?.model.message = "プラグインに曲と音源を渡せません: \(error.localizedDescription)" }
+        }
     }
 
     /// What comes next may show something of its own, which has to wait until the sheet is gone.
@@ -142,6 +153,7 @@ final class Workspace: ObservableObject {
         attempt("保存できません") {
             try library.save(document, to: current)
             saved = document
+            share(voicebanks: false)
         }
         return saved == document
     }

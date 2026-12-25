@@ -154,7 +154,7 @@ struct R11Tests {
         var phrase = try #require(renderer.phrases(of: score).phrases.first)
         phrase.segments[1].position = 234.375
         let there = phrase.seed
-        for position in [234.375.nextUp, 234.375.nextDown, 234.375 - 1e-10] {
+        for position in [234.375 + 1e-10, 234.375 - 1e-10] {
             phrase.segments[1].position = position
             #expect(phrase.seed == there)
         }

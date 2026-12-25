@@ -200,6 +200,29 @@ struct PluginTests {
         try instrument.restore(state)
     }
 
+    @Test func keepsWhatItCannotRead() throws {
+        let state = try Instrument().savedState()
+        for (unread, isTooNew) in [(Data(#"{"version":99,"document":"later"}"#.utf8), true), (state.prefix(state.count / 2), false), (Data(), false)] {
+            let instrument = Instrument()
+            instrument.setScore(Sample.score)
+            instrument.restore(keepingUnread: unread)
+            #expect(instrument.document == Instrument.Document() && instrument.unread?.data == unread && instrument.unread?.isTooNew == isTooNew)
+            #expect(!instrument.canUndo)
+            // Looking at it, or a change to the same, is not a change.
+            instrument.setStartBeat(0)
+            instrument.undo()
+            #expect(try instrument.savedState() == unread)
+            instrument.setScore(Sample.score)
+            #expect(instrument.unread == nil)
+            #expect(try Instrument.document(fromSavedState: instrument.savedState()).score == Sample.score)
+            // A good state takes its place as well.
+            instrument.restore(keepingUnread: unread)
+            instrument.restore(keepingUnread: state)
+            #expect(instrument.unread == nil)
+            #expect(try Instrument.document(fromSavedState: instrument.savedState()) == Instrument.Document())
+        }
+    }
+
     /// The window and the audio thread at the same time. Mostly for the thread sanitizer.
     @Test func changesWhilePlaying() async throws {
         let host = Host()

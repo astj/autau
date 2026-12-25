@@ -32,7 +32,7 @@ simulator)
     build flags iphonesimulator ios-arm64_x86_64-simulator .build/sim
     app="$work/autau.app"
     rm -rf "$app" && mkdir -p "$app"
-    cp Info.plist "$app/" && cp "$binary" "$app/" && cp "$work/model.onnx" "$app/"
+    cp packaging/Info.plist "$app/" && cp "$binary" "$app/" && cp "$work/model.onnx" "$app/"
     codesign --force --sign - "$app"
     du -sh "$app"
     device="$(xcrun simctl list devices available -j | python3 -c '

@@ -14,15 +14,17 @@ public final class Renderer: Sendable {
     public let voicebank: Voicebank
     public let phonemizer: any Phonemizer
     private let engine: Worldline
-    private let sources: SourceCache
-    private let analyses = AnalysisCache(limit: 128 << 20)
+    private let separator: HarmonicSeparator?
+    /// Decoded samples with their pitch and harmonic part, which take longer to find than the rest of a segment.
+    private let sources = LimitedCache<URL, SourceSample>(limit: CacheLimit.bytes)
+    private let analyses = AnalysisCache(limit: CacheLimit.bytes)
 
     /// - Parameter separator: makes it WORLDLINE-R1.1 instead of WORLDLINE-R.
     public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), separator: HarmonicSeparator? = nil) {
         self.voicebank = voicebank
         self.phonemizer = phonemizer
         engine = separator == nil ? .r : .r11
-        sources = SourceCache(separator: separator)
+        self.separator = separator
     }
 
     public func phrases(of score: Score) -> (phrases: [Phrase], problems: [RenderProblem]) {
@@ -38,7 +40,10 @@ public final class Renderer: Sendable {
     func render(_ phrase: Phrase, seed: UInt64) throws -> RenderedPhrase {
         let segments = try phrase.segments.map { segment in
             do {
-                return try AnalyzedSegment(segment, source: sources.sample(at: segment.file), cache: analyses)
+                let source = try sources.value(for: segment.file, bytes: \.bytes) {
+                    try SourceSample(contentsOf: segment.file, separator: separator)
+                }
+                return try AnalyzedSegment(segment, source: source, cache: analyses)
             } catch {
                 throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
             }
@@ -76,34 +81,6 @@ public struct RenderError: Error, CustomStringConvertible {
     public var underlying: any Error
 
     public var description: String { "\(alias) (\(file.lastPathComponent)): \(underlying)" }
-}
-
-/// Decoded samples with their pitch and harmonic part, which take longer to find than the rest of a segment.
-private final class SourceCache: @unchecked Sendable {
-    private let separator: HarmonicSeparator?
-    private let condition = NSCondition()
-    private var samples: [URL: SourceSample] = [:]
-    private var loading: Set<URL> = []
-
-    init(separator: HarmonicSeparator?) { self.separator = separator }
-
-    /// Threads that want the same file wait for the first of them to load it.
-    func sample(at file: URL) throws -> SourceSample {
-        condition.lock()
-        defer { condition.unlock() }
-        while loading.contains(file) { condition.wait() }
-        if let sample = samples[file] {
-            return sample
-        }
-        loading.insert(file)
-        condition.unlock()
-        let result = Result { try SourceSample(contentsOf: file, separator: separator) }
-        condition.lock()
-        loading.remove(file)
-        condition.broadcast()
-        samples[file] = try? result.get()
-        return try result.get()
-    }
 }
 
 private final class ResultBox: @unchecked Sendable {
