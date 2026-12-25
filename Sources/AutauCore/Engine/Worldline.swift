@@ -81,6 +81,8 @@ struct SourceSample {
     let averageF0: Double
     var peak: Float
 
+    var bytes: Int { samples.count * MemoryLayout<Float>.size + f0.count * MemoryLayout<Double>.size }
+
     init(contentsOf file: URL) throws {
         samples = try WaveFile(contentsOf: file).resampled(to: Worldline.sampleRate).samples
         peak = samples.lazy.map(abs).max() ?? 0

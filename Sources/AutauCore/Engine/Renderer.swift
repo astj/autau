@@ -13,8 +13,9 @@ public final class Renderer: Sendable {
 
     public let voicebank: Voicebank
     public let phonemizer: any Phonemizer
-    private let sources = SourceCache()
-    private let analyses = AnalysisCache(limit: 128 << 20)
+    /// Decoded samples and their pitch, which takes longer to find than the rest of a segment.
+    private let sources = LimitedCache<URL, SourceSample>(limit: CacheLimit.bytes)
+    private let analyses = AnalysisCache(limit: CacheLimit.bytes)
 
     public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer()) {
         self.voicebank = voicebank
@@ -29,7 +30,8 @@ public final class Renderer: Sendable {
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
         let segments = try phrase.segments.map { segment in
             do {
-                return try AnalyzedSegment(segment, source: sources.sample(at: segment.file), cache: analyses)
+                let source = try sources.value(for: segment.file, bytes: \.bytes) { try SourceSample(contentsOf: segment.file) }
+                return try AnalyzedSegment(segment, source: source, cache: analyses)
             } catch {
                 throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
             }
@@ -67,22 +69,6 @@ public struct RenderError: Error, CustomStringConvertible {
     public var underlying: any Error
 
     public var description: String { "\(alias) (\(file.lastPathComponent)): \(underlying)" }
-}
-
-/// Decoded samples and their pitch, which takes longer to find than the rest of a segment.
-private final class SourceCache: @unchecked Sendable {
-    private let lock = NSLock()
-    private var samples: [URL: SourceSample] = [:]
-
-    func sample(at file: URL) throws -> SourceSample {
-        if let sample = lock.withLock({ samples[file] }) {
-            return sample
-        }
-        // Two threads may both load a file the first time; the results are the same.
-        let sample = try SourceSample(contentsOf: file)
-        lock.withLock { samples[file] = sample }
-        return sample
-    }
 }
 
 private final class ResultBox: @unchecked Sendable {

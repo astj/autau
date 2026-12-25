@@ -71,10 +71,10 @@ public final class RenderSession: @unchecked Sendable {
     private var renderCountStorage = 0
 
     /// - Parameter workers: how many phrases to render at a time; by default one core is left alone.
-    public init(renderer: Renderer? = nil, sampleRate: Int = Renderer.sampleRate, workers: Int? = nil, cacheLimit: Int = 128 << 20) {
+    public init(renderer: Renderer? = nil, sampleRate: Int = Renderer.sampleRate, workers: Int? = nil, cacheLimit: Int? = nil) {
         latest = Request(score: Score(), startBeat: 0, sampleRate: sampleRate, renderer: renderer)
         maxWorkers = max(1, workers ?? ProcessInfo.processInfo.activeProcessorCount - 1)
-        self.cacheLimit = cacheLimit
+        self.cacheLimit = cacheLimit ?? CacheLimit.bytes
     }
 
     // MARK: Changes. All return at once.
