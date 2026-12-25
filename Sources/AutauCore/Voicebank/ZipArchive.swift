@@ -23,6 +23,8 @@ struct ZipArchive {
 
     /// Voicebanks are far from it.
     private static let maximumSize = 4 << 30
+    /// Files are unpacked in memory. A recording takes a few megabytes.
+    private static let maximumFileSize = 256 << 20
 
     private(set) var entries: [Entry] = []
     private let data: Data
@@ -49,7 +51,7 @@ struct ZipArchive {
             }
             if flags & 1 != 0 { throw ZipError.encrypted }
             total += entry.size
-            guard total <= Self.maximumSize else { throw ZipError.tooLarge }
+            guard total <= Self.maximumSize, max(entry.size, entry.compressedSize) <= Self.maximumFileSize else { throw ZipError.tooLarge }
             entries.append(entry)
         }
     }

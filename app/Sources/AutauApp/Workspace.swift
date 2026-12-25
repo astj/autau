@@ -27,6 +27,9 @@ final class Workspace: ObservableObject {
     private let instrument = Instrument()
     private var saved: Instrument.Document?
     private var saving: AnyCancellable?
+    /// Goes up with each song that is opened.
+    private var songNumber = 0
+    private var installs: [Install] = []
     private static let currentKey = "currentSong"
 
     /// With `-song <name>` the app opens one of `SampleSongs` and keeps nothing.
@@ -46,6 +49,13 @@ final class Workspace: ObservableObject {
         voicebanks = library?.listVoicebanks() ?? []
     }
 
+    /// What comes next may show something of its own, which has to wait until the sheet is gone.
+    func closeSheet(then body: @escaping () -> Void) {
+        guard sheet != nil else { return body() }
+        sheet = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { body() }
+    }
+
     // MARK: Songs
 
     private func openLast() {
@@ -62,11 +72,11 @@ final class Workspace: ObservableObject {
     }
 
     func open(_ url: URL) {
-        guard let library else { return }
-        save()
+        guard let library, save() else { return }
         attempt("\(url.deletingPathExtension().lastPathComponent) を開けません") {
             let document = try library.open(url)
             setCurrent(url)
+            songNumber += 1
             saved = document
             model.open(document)
         }
@@ -74,8 +84,7 @@ final class Workspace: ObservableObject {
 
     /// Makes a song that is sung like the one before.
     func add(_ score: Score) {
-        guard let library else { return }
-        save()
+        guard let library, save() else { return }
         var document = instrument.document
         document.score = score
         document.startBeat = 0
@@ -112,7 +121,9 @@ final class Workspace: ObservableObject {
         }
         refresh()
         if isCurrent, current == nil {
-            if let next = songs.first { open(next.url) } else { add(Score(name: "新しい曲")) }
+            if let next = songs.first { open(next.url) }
+            // Also when that one cannot be read: what is shown always has a file.
+            if current == nil { add(Score(name: "新しい曲")) }
         }
     }
 
@@ -121,13 +132,16 @@ final class Workspace: ObservableObject {
         UserDefaults.standard.set(url.lastPathComponent, forKey: Self.currentKey)
     }
 
-    func save() {
+    /// Returns whether another song can take the place of this one.
+    @discardableResult
+    func save() -> Bool {
         let document = instrument.document
-        guard let library, let current, document != saved else { return }
+        guard let library, let current, document != saved else { return true }
         attempt("保存できません") {
             try library.save(document, to: current)
             saved = document
         }
+        return saved == document
     }
 
     // MARK: Voicebanks
@@ -155,17 +169,38 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func install(_ activity: String, _ work: @escaping @Sendable (URL) throws -> URL) {
-        guard let folder = library?.voicebanks, self.activity == nil else { return }
-        self.activity = activity
+    private struct Install {
+        var activity: String
+        /// The song that is to have the voicebank.
+        var songNumber: Int
+        var work: @Sendable (URL) throws -> [URL]
+    }
+
+    /// One after another, and after an export.
+    private func install(_ activity: String, _ work: @escaping @Sendable (URL) throws -> [URL]) {
+        installs.append(Install(activity: activity, songNumber: songNumber, work: work))
+        installNext()
+    }
+
+    private func installNext() {
+        guard let folder = library?.voicebanks, activity == nil, !installs.isEmpty else { return }
+        let install = installs.removeFirst()
+        activity = install.activity
+        let old = instrument.document.voicebankPath
         Task {
-            let result = await Task.detached { Result { try work(folder) } }.value
-            self.activity = nil
+            let result = await Task.detached { Result { try install.work(folder) } }.value
+            activity = nil
             refresh()
             switch result {
-            case .success(let voicebank): select(voicebank)
+            case .success(let new):
+                let names = new.map { "「\($0.lastPathComponent)」" }.joined()
+                // Meanwhile another song may have been opened, or another voicebank chosen.
+                let isWanted = songNumber == install.songNumber && instrument.document.voicebankPath == old
+                if isWanted { select(new[0]) }
+                model.message = isWanted && new.count == 1 ? "" : "\(names)を取り込みました。"
             case .failure(let error): self.error = "音源を取り込めません: \(Self.describe(error))"
             }
+            installNext()
         }
     }
 
@@ -186,16 +221,23 @@ final class Workspace: ObservableObject {
         Task {
             let session = instrument.session
             let instrument = instrument
-            let (data, failures) = await Task.detached {
+            let document = instrument.document
+            let (mixdown, data) = await Task.detached {
                 instrument.waitUntilFinished()
-                return (session.mixdown().data(), session.status.errors.count)
+                let mixdown = session.mixdown()
+                return (mixdown, mixdown.audio.data())
             }.value
             activity = nil
-            if failures > 0 {
-                error = "\(failures) フレーズを合成できなかったため、書き出していません。"
+            if !mixdown.isFinished || mixdown.score != document.score || instrument.document.voicebankPath != document.voicebankPath {
+                error = "書き出しの途中で曲か音源が変わったため、書き出していません。"
+            } else if !mixdown.errors.isEmpty {
+                error = "\(mixdown.errors.count) フレーズを合成できなかったため、書き出していません。"
+            } else if mixdown.audio.samples.isEmpty {
+                error = "歌える音がないため、書き出していません。音源と歌詞を確かめてください。"
             } else {
-                export = WaveDocument(data: data)
+                closeSheet { self.export = WaveDocument(data: data) }
             }
+            installNext()
         }
     }
 

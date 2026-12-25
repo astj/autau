@@ -63,15 +63,17 @@ private struct ValueRow: View {
     var value: Float
     var reset: (() -> Void)?
     var set: (Float) -> Void
+    @State private var isHeld = false
     /// While the slider is held.
     @State private var held: Float?
 
     var body: some View {
         HStack(spacing: 10) {
             Text(title).frame(width: 110, alignment: .leading)
-            Slider(value: Binding(get: { held ?? value }, set: { held = $0.rounded() }), in: range) {
+            Slider(value: Binding(get: { held ?? value }, set: { move(to: $0.rounded()) }), in: range) {
                 Text(title)
             } onEditingChanged: { isEditing in
+                isHeld = isEditing
                 guard !isEditing, let new = held else { return }
                 held = nil
                 if new != value { set(new) }
@@ -83,6 +85,15 @@ private struct ValueRow: View {
                 .accessibilityLabel("\(title)を元に戻す")
                 .opacity(reset == nil ? 0 : 1)
                 .disabled(reset == nil)
+        }
+    }
+
+    /// Accessibility moves the slider without holding it.
+    private func move(to new: Float) {
+        if isHeld {
+            held = new
+        } else if new != value {
+            set(new)
         }
     }
 }

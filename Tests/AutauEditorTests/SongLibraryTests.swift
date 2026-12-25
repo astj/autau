@@ -34,6 +34,10 @@ struct SongLibraryTests {
     @Test func voicebanksMoveWithTheApp() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try SongLibrary(folder: folder)
+        let versioned = library.voicebanks.appendingPathComponent("音源 Ver.2.00", isDirectory: true)
+        try FileManager.default.createDirectory(at: versioned, withIntermediateDirectories: true)
+        #expect(library.listVoicebanks().map(\.name) == ["音源 Ver.2.00"])
+        try FileManager.default.removeItem(at: versioned)
         let voicebank = library.voicebanks.appendingPathComponent("音源", isDirectory: true)
         try FileManager.default.createDirectory(at: voicebank, withIntermediateDirectories: true)
         #expect(library.listVoicebanks().map(\.name) == ["音源"])

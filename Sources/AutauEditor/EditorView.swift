@@ -86,7 +86,7 @@ public struct EditorView: View {
                     Image(systemName: model.status.isPlaying ? "stop.fill" : "play.fill").frame(width: 20)
                 }
                 // Not while typing, where the space bar converts to kanji.
-                .keyboardShortcut(isShowingSettings || model.lyricIndex != nil ? nil : KeyboardShortcut(.space, modifiers: []))
+                .keyboardShortcut(shortcut(.space, modifiers: []))
                 .disabled(model.document.score.notes.isEmpty)
                 .accessibilityLabel(model.status.isPlaying ? "停止" : "再生")
             }
@@ -102,14 +102,19 @@ public struct EditorView: View {
                 button("wav を書き出す", "square.and.arrow.up", action: export).disabled(model.document.score.notes.isEmpty)
             }
             Spacer(minLength: 0)
-            button("元に戻す", "arrow.uturn.backward") { model.undo() }.keyboardShortcut("z").disabled(!model.status.canUndo)
-            button("やり直す", "arrow.uturn.forward") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.status.canRedo)
+            button("元に戻す", "arrow.uturn.backward") { model.undo() }.keyboardShortcut(shortcut("z")).disabled(!model.status.canUndo)
+            button("やり直す", "arrow.uturn.forward") { model.redo() }.keyboardShortcut(shortcut("z", modifiers: [.command, .shift])).disabled(!model.status.canRedo)
             button("縮小", "minus.magnifyingglass") { layout.pointsPerQuarter /= 1.5 }
             button("拡大", "plus.magnifyingglass") { layout.pointsPerQuarter *= 1.5 }
             button("設定", "slider.horizontal.3") { isShowingSettings = true }
                 .popover(isPresented: $isShowingSettings) { SettingsView(model: model) }
         }
         .buttonStyle(.bordered)
+    }
+
+    /// Not while text is typed, where these keys are for the text.
+    private func shortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> KeyboardShortcut? {
+        isShowingSettings || model.lyricIndex != nil ? nil : KeyboardShortcut(key, modifiers: modifiers)
     }
 
     private func button(_ title: String, _ image: String, action: @escaping () -> Void) -> some View {
@@ -185,12 +190,13 @@ private struct PartsView: View {
                 Button("やめる") { model.parts = [] }
             }
             .padding()
-            List(model.parts.indices, id: \.self) { index in
-                Button { model.openPart(model.parts[index]) } label: {
+            // Rows are still drawn when there are no parts any more, while this goes away.
+            List(Array(model.parts.enumerated()), id: \.offset) { _, part in
+                Button { model.openPart(part) } label: {
                     HStack {
-                        Text(model.parts[index].name)
+                        Text(part.name)
                         Spacer()
-                        Text(Self.summary(of: model.parts[index])).foregroundColor(.secondary)
+                        Text(Self.summary(of: part)).foregroundColor(.secondary)
                     }
                     .contentShape(Rectangle())
                 }

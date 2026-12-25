@@ -123,15 +123,46 @@ struct ZipTests {
         let zip = folder.appendingPathComponent("a.zip")
         try Self.zip(files).write(to: zip)
         let installed = try VoicebankInstaller.install(zip, into: library)
-        #expect(installed.lastPathComponent == "うた")
-        #expect(try Voicebank(directory: installed).name == "合成テスト音源 CVVC")
-        #expect(try VoicebankInstaller.install(source.appendingPathComponent("うた"), into: library).lastPathComponent == "うた 2")
+        #expect(installed.map(\.lastPathComponent) == ["うた"])
+        #expect(try Voicebank(directory: installed[0]).name == "合成テスト音源 CVVC")
+        #expect(try VoicebankInstaller.install(source.appendingPathComponent("うた"), into: library).map(\.lastPathComponent) == ["うた 2"])
 
         try Self.zip([Self.stored("a.txt", Data())]).write(to: zip)
         #expect(throws: VoicebankInstaller.Failure.noVoicebank) { try VoicebankInstaller.install(zip, into: library) }
         try Data().write(to: zip)
         #expect(throws: ZipError.notZip) { try VoicebankInstaller.install(zip, into: library) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: library.path).sorted() == ["うた", "うた 2"])
+    }
+
+    @Test func installsAllVoicebanksOfAnArchive() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source"), library = folder.appendingPathComponent("library")
+        for name in ["弱", "強"] { try SyntheticVoicebank.writeCVVC(to: source.appendingPathComponent("配布/" + name)) }
+        try FileManager.default.createDirectory(at: source.appendingPathComponent("配布/絵"), withIntermediateDirectories: true)
+        #expect(Set(try VoicebankInstaller.install(source, into: library).map(\.lastPathComponent)) == ["弱", "強"])
+
+        // One that does not describe itself, with a folder that does.
+        let outer = folder.appendingPathComponent("外")
+        try SyntheticVoicebank.writeCVVC(to: outer)
+        try SyntheticVoicebank.writeCVVC(to: outer.appendingPathComponent("中"))
+        for name in ["character.txt", "character.yaml"] { try? FileManager.default.removeItem(at: outer.appendingPathComponent(name)) }
+        #expect(try VoicebankInstaller.install(outer, into: library).map(\.lastPathComponent) == ["外"])
+    }
+
+    @Test func removesLeftovers() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in [".incoming-1", "うた"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        VoicebankInstaller.removeLeftovers(in: folder)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["うた"])
+    }
+
+    @Test func refusesHugeFiles() {
+        var zip = Self.zip([Self.stored("a", Data([1]))])
+        // The size in the directory, which starts after 30 bytes, the name and the file.
+        zip.replaceSubrange(32 + 24..<32 + 28, with: [0, 0, 0, 0x7F])
+        #expect(throws: ZipError.tooLarge) { try ZipArchive(zip) }
     }
 
     @Test func uniqueNames() {

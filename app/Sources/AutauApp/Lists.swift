@@ -14,7 +14,7 @@ struct SongList: View {
         NavigationStack {
             List {
                 Section {
-                    Button { close { workspace.add(Score(name: "新しい曲")) } } label: { Label("新しい曲", systemImage: "plus") }
+                    Button { workspace.closeSheet { workspace.add(Score(name: "新しい曲")) } } label: { Label("新しい曲", systemImage: "plus") }
                     Button { isPicking = true } label: { Label("UST / MIDI を読み込む", systemImage: "square.and.arrow.down") }
                 }
                 Section("曲") {
@@ -25,7 +25,7 @@ struct SongList: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("閉じる") { workspace.sheet = nil } } }
             .fileImporter(isPresented: $isPicking, allowedContentTypes: SongFile.extensions.compactMap { UTType(filenameExtension: $0) }) { result in
-                if case .success(let url) = result { close { workspace.model.openSong(url) } }
+                if case .success(let url) = result { workspace.closeSheet { workspace.model.openSong(url) } }
             }
             .alert("曲の名前", isPresented: Binding(get: { renamed != nil }, set: { if !$0 { renamed = nil } }), presenting: renamed) { url in
                 TextField("名前", text: $name)
@@ -43,7 +43,7 @@ struct SongList: View {
 
     private func row(_ song: SongLibrary.Item) -> some View {
         HStack {
-            Button { close { workspace.open(song.url) } } label: {
+            Button { workspace.closeSheet { workspace.open(song.url) } } label: {
                 HStack {
                     VStack(alignment: .leading) {
                         Text(song.name).foregroundColor(.primary)
@@ -67,12 +67,6 @@ struct SongList: View {
             .accessibilityLabel("\(song.name) の操作")
         }
         .buttonStyle(.borderless)
-    }
-
-    /// What comes next may show something of its own, which waits for this sheet to be gone.
-    private func close(_ body: @escaping () -> Void) {
-        workspace.sheet = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { body() }
     }
 }
 

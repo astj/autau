@@ -12,7 +12,11 @@ struct AutauApp: App {
             ContentView(workspace: workspace)
                 .onChange(of: phase) { if $0 != .active { workspace.save() } }
                 .onOpenURL { url in
-                    if ["zip"].contains(url.pathExtension.lowercased()) { workspace.importVoicebank(url) } else { workspace.model.openSong(url) }
+                    if url.pathExtension.lowercased() == "zip" {
+                        workspace.importVoicebank(url)
+                    } else {
+                        workspace.closeSheet { workspace.model.openSong(url) }
+                    }
                 }
         }
     }
