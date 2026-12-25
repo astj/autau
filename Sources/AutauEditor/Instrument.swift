@@ -211,8 +211,10 @@ public final class Instrument: @unchecked Sendable {
     }
 
     /// Changes nothing when it throws.
-    public func restore(_ data: Data) throws {
-        let document = try Self.document(fromSavedState: data)
+    /// - Parameter resolve: where the voicebank is by now that was at a path.
+    public func restore(_ data: Data, resolvingVoicebank resolve: (String) -> String = { $0 }) throws {
+        var document = try Self.document(fromSavedState: data)
+        document.voicebankPath = document.voicebankPath.map(resolve)
         apply {
             $0 = document
             undoStack = []

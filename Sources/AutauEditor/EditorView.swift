@@ -70,7 +70,7 @@ public struct EditorView: View {
     private var pickedTypes: [UTType] {
         switch picker {
         case .voicebank: [.folder]
-        case .song: SongFile.extensions.compactMap { UTType(filenameExtension: $0) }
+        case .song: EditorModel.songTypes
         }
     }
 
@@ -157,7 +157,7 @@ public struct EditorView: View {
                 Label("歌えない音 \(model.status.problems.count)", systemImage: "exclamationmark.triangle").foregroundColor(.orange)
             }
             if model.status.isTempoWrong {
-                Text("Logic と曲のテンポが違うため、位置がずれます。").foregroundColor(.orange)
+                Text("DAW と曲のテンポが違うため、位置がずれます。").foregroundColor(.orange)
             }
             if let error = model.status.error {
                 Text(error).foregroundColor(.red)

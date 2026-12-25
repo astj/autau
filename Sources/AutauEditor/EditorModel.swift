@@ -3,6 +3,7 @@ import AutauCore
 import CRenderKernel
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Plays the song where no host does.
 @MainActor
@@ -272,6 +273,9 @@ public final class EditorModel: ObservableObject {
         instrument.setVoicebank(path: url.path)
         refresh()
     }
+
+    /// Of the files that `openSong` reads from anywhere.
+    public static var songTypes: [UTType] { SongFile.extensions.compactMap { UTType(filenameExtension: $0) } }
 
     /// Reads a UST, USTX or MIDI file. Asks which part to take when there are several.
     public func openSong(_ url: URL) {

@@ -18,6 +18,12 @@ public struct SongLibrary: Sendable {
         VoicebankInstaller.removeLeftovers(in: voicebanks)
     }
 
+    /// One that somebody else keeps.
+    init(readingFrom folder: URL) {
+        songs = folder.appendingPathComponent("Songs", isDirectory: true)
+        voicebanks = folder.appendingPathComponent(Self.voicebankFolder, isDirectory: true)
+    }
+
     public struct Item: Identifiable, Hashable, Sendable {
         public var url: URL
         public var modified: Date
@@ -82,11 +88,11 @@ public struct SongLibrary: Sendable {
         return copy
     }
 
-    /// The folder of an app moves when it is updated, and voicebanks in this library with it.
-    func resolved(_ voicebank: String) -> String {
-        guard !FileManager.default.fileExists(atPath: voicebank),
-              let range = voicebank.range(of: "/\(Self.voicebankFolder)/", options: .backwards) else { return voicebank }
-        let moved = voicebanks.appendingPathComponent(String(voicebank[range.upperBound...])).path
-        return FileManager.default.fileExists(atPath: moved) ? moved : voicebank
+    /// Where a voicebank is that was in a library: in this one if it has it. The folder of an app moves when it is updated,
+    /// and what the app saved is also opened in its extension, which has a library of its own.
+    public func resolved(_ voicebank: String) -> String {
+        guard let range = voicebank.range(of: "/\(Self.voicebankFolder)/", options: .backwards) else { return voicebank }
+        let own = voicebanks.appendingPathComponent(String(voicebank[range.upperBound...])).path
+        return FileManager.default.fileExists(atPath: own) ? own : voicebank
     }
 }

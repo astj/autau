@@ -24,7 +24,7 @@ struct SongList: View {
             .navigationTitle("曲")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("閉じる") { workspace.sheet = nil } } }
-            .fileImporter(isPresented: $isPicking, allowedContentTypes: SongFile.extensions.compactMap { UTType(filenameExtension: $0) }) { result in
+            .fileImporter(isPresented: $isPicking, allowedContentTypes: EditorModel.songTypes) { result in
                 if case .success(let url) = result { workspace.closeSheet { workspace.model.openSong(url) } }
             }
             .alert("曲の名前", isPresented: Binding(get: { renamed != nil }, set: { if !$0 { renamed = nil } }), presenting: renamed) { url in
