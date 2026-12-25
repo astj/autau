@@ -19,6 +19,9 @@ public final class EditorModel: ObservableObject {
     struct Status: Equatable {
         var voicebank = "なし"
         var isVoicebankMissing = false
+        var renderer = Instrument.RendererName.usual
+        /// The one that the song asks for, when it does not work here.
+        var missingRenderer: String?
         var phraseCount = 0
         var finishedCount = 0
         /// By index of the note.
@@ -119,6 +122,8 @@ public final class EditorModel: ObservableObject {
             status.error = FileManager.default.fileExists(atPath: path) ? "音源「\(name)」を読めません: \(error)"
                 : "音源「\(name)」が見つかりません。\(voicebankAdvice)"
         }
+        status.renderer = instrument.renderer
+        status.missingRenderer = document.renderer.flatMap { $0 == status.renderer.rawValue ? nil : $0 }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
         status.problems = Dictionary(session.problems.map { ($0.noteIndex, $0.kind) }) { first, _ in first }
@@ -159,6 +164,12 @@ public final class EditorModel: ObservableObject {
 
     public func edit(_ body: (inout Score) -> Void) {
         instrument.editScore(body)
+        refresh()
+    }
+
+    func setRenderer(_ renderer: Instrument.RendererName) {
+        guard document.renderer ?? Instrument.RendererName.usual.rawValue != renderer.rawValue else { return }
+        instrument.setRenderer(renderer)
         refresh()
     }
 

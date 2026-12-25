@@ -258,7 +258,7 @@ public final class RenderSession: @unchecked Sendable {
         condition.unlock()
 
         let result = Result {
-            let samples = try renderer.render(item.phrase).samples
+            let samples = try renderer.render(item.phrase).samples.map { $0 * Renderer.songGain }
             return Clip(WaveFile(samples: samples).resampled(to: item.key.sampleRate).samples)
         }
 

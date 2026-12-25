@@ -29,19 +29,22 @@ public final class HarmonicSeparator: Sendable {
     private static let window = (0..<fftSize).map { 0.5 - 0.5 * cos(2 * .pi * Double($0) / Double(fftSize)) }
 
     private let network: any SeparationNetwork
+    private let store: SeparationStore?
     private let lock = NSLock()
     private let longestPiece: Int
 
-    public convenience init(network: any SeparationNetwork) {
+    /// - Parameter store: for the results.
+    public convenience init(network: any SeparationNetwork, store: SeparationStore? = nil) {
         // 6.3 s, for which it takes some 450 MB. OpenUtau always takes the whole file at once, and so does this with the
         // usual ones. The network goes by all it hears, so pieces make a difference, mostly in consonants.
-        self.init(network: network, longestPiece: Self.samples(inFrames: 17 * Self.frameStep))
+        self.init(network: network, store: store, longestPiece: Self.samples(inFrames: 17 * Self.frameStep))
     }
 
     /// - Parameter longestPiece: how many samples to give the network at a time; longer recordings are split.
-    init(network: any SeparationNetwork, longestPiece: Int) {
+    init(network: any SeparationNetwork, store: SeparationStore? = nil, longestPiece: Int) {
         precondition(longestPiece >= 3 * Self.context)
         self.network = network
+        self.store = store
         self.longestPiece = longestPiece
     }
 
@@ -50,6 +53,10 @@ public final class HarmonicSeparator: Sendable {
 
     /// As many samples as were given, at 44.1 kHz. The noise is what is left of them.
     func harmonic(of samples: [Float]) throws -> [Float] {
+        try store?.harmonic(of: samples) { try findHarmonic(of: samples) } ?? findHarmonic(of: samples)
+    }
+
+    private func findHarmonic(of samples: [Float]) throws -> [Float] {
         guard samples.count > longestPiece else { return try separate(samples) }
         let step = (longestPiece - 2 * Self.context) / Self.hopSize * Self.hopSize
         var result: [Float] = []

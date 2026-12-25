@@ -15,14 +15,15 @@ struct aon_network {
     char *output_name;
 };
 
-aon_get_api_base aon_load_runtime(const char *library_path, char *message, size_t message_size) {
+const void *aon_load_runtime(const char *library_path, char *message, size_t message_size) {
     void *library = dlopen(library_path, RTLD_NOW | RTLD_LOCAL);
-    void *function = library ? dlsym(library, "OrtGetApiBase") : NULL;
+    const OrtApiBase *(ORT_API_CALL *function)(void) = library ? (const OrtApiBase *(ORT_API_CALL *)(void))dlsym(library, "OrtGetApiBase") : NULL;
     if (!function) {
         const char *error = dlerror();
         snprintf(message, message_size, "%s", error ? error : "not ONNX Runtime");
+        return NULL;
     }
-    return (aon_get_api_base)function;
+    return function();
 }
 
 /// Whether the call went well.
@@ -43,8 +44,8 @@ static bool copy_name(aon_network *network, get_name get, OrtAllocator *allocato
     return ok(api, api->AllocatorFree(allocator, name), message, message_size) && *copy;
 }
 
-aon_network *aon_create(aon_get_api_base get_api_base, const char *model_path, int threads, char *message, size_t message_size) {
-    const OrtApiBase *base = get_api_base();
+aon_network *aon_create(const void *api_base, const char *model_path, int threads, char *message, size_t message_size) {
+    const OrtApiBase *base = api_base;
     // Later runtimes still have the functions of this version.
     const OrtApi *api = base->GetApi(ORT_API_VERSION);
     if (!api) {

@@ -9,7 +9,16 @@ public struct RenderedPhrase: Sendable {
 
 /// Renders phrases with one voicebank. Safe to use from several threads.
 public final class Renderer: Sendable {
+    /// How phrases are made. OpenUtau has the same renderers.
+    public enum Engine: Sendable {
+        case worldlineR
+        /// WORLDLINE-R1.1, which takes the noise of a voice apart from the rest.
+        case worldlineR11(HarmonicSeparator)
+    }
+
     public static let sampleRate = Worldline.sampleRate
+    /// What phrases are multiplied with in a song. OpenUtau does so for each side of a track that is in the middle.
+    static let songGain = Float(0.5).squareRoot()
 
     public let voicebank: Voicebank
     public let phonemizer: any Phonemizer
@@ -19,19 +28,20 @@ public final class Renderer: Sendable {
     private let sources = LimitedCache<URL, SourceSample>(limit: CacheLimit.bytes)
     private let analyses = AnalysisCache(limit: CacheLimit.bytes)
 
-    /// - Parameter separator: makes it WORLDLINE-R1.1 instead of WORLDLINE-R.
-    public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), separator: HarmonicSeparator? = nil) {
+    public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), engine: Engine = .worldlineR) {
         self.voicebank = voicebank
         self.phonemizer = phonemizer
-        engine = separator == nil ? .r : .r11
-        self.separator = separator
+        switch engine {
+        case .worldlineR: (self.engine, separator) = (.r, nil)
+        case .worldlineR11(let separator): (self.engine, self.separator) = (.r11, separator)
+        }
     }
 
     public func phrases(of score: Score) -> (phrases: [Phrase], problems: [RenderProblem]) {
         Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer, engine: engine)
     }
 
-    /// Fails when a sample cannot be read or its oto entry leaves nothing of it.
+    /// At the level the engine gives it. Fails when a sample cannot be read or its oto entry leaves nothing of it.
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
         try render(phrase, seed: phrase.seed)
     }
@@ -53,7 +63,7 @@ public final class Renderer: Sendable {
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
     }
 
-    /// Renders a whole song, using all cores. Audio from before the start of the song is cut off.
+    /// Renders a whole song at the level of OpenUtau, using all cores. Audio from before the start of the song is cut off.
     public func render(_ score: Score) throws -> (audio: [Float], problems: [RenderProblem]) {
         let (phrases, problems) = phrases(of: score)
         let results = ResultBox(count: phrases.count)
@@ -68,7 +78,7 @@ public final class Renderer: Sendable {
                 audio.append(contentsOf: repeatElement(0, count: end - audio.count))
             }
             for (k, sample) in rendered.samples.enumerated() where rendered.start + k >= 0 {
-                audio[rendered.start + k] += sample
+                audio[rendered.start + k] += sample * Self.songGain
             }
         }
         return (audio, problems)

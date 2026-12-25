@@ -14,7 +14,7 @@ if let index = arguments.firstIndex(of: "--aliases") {
     arguments.remove(at: index)
     phonemizer = LyricPhonemizer()
 }
-var separator: HarmonicSeparator?
+var engine = Renderer.Engine.worldlineR
 if let index = arguments.firstIndex(of: "--r11"), index + 1 < arguments.count {
     let folder = URL(fileURLWithPath: arguments[index + 1])
     arguments.removeSubrange(index...index + 1)
@@ -23,9 +23,10 @@ if let index = arguments.firstIndex(of: "--r11"), index + 1 < arguments.count {
     #else
     let library = "libonnxruntime.so"
     #endif
+    let network = OnnxNetwork(runtime: .library(folder.appendingPathComponent(library)), model: folder.appendingPathComponent("model.onnx"))
     do {
-        separator = HarmonicSeparator(network: try OnnxNetwork(library: folder.appendingPathComponent(library),
-                                                               model: folder.appendingPathComponent("model.onnx")))
+        try network.load()
+        engine = .worldlineR11(HarmonicSeparator(network: network))
     } catch {
         fail("\(error)")
     }
@@ -39,7 +40,7 @@ case ("render", 4):
         let voicebank = try Voicebank(directory: paths[0])
         let song = try SongFile.load(contentsOf: paths[1])
         let score = song.parts[0]
-        let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer, separator: separator).render(score)
+        let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer, engine: engine).render(score)
         let (file, reduction) = WaveFile(samples: audio).withoutClipping()
         try file.data().write(to: paths[2])
         if reduction > 0 { print("turned down by \(String(format: "%.1f", reduction)) dB to avoid clipping") }

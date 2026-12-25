@@ -203,6 +203,15 @@ struct RenderSessionTests {
         Score(notes: lyrics.enumerated().map { Note(position: $0 * 480, duration: 240, tone: 57, lyric: $1) })
     }
 
+    /// OpenUtau has a track in the middle 3 dB lower on each side.
+    @Test func songsAreAtTheLevelOfOpenUtau() throws {
+        let (_, renderer) = song("plain")
+        let score = Score(notes: [Note(position: 960, duration: 480, tone: 57, lyric: "あ")])
+        let phrase = try renderer.render(#require(renderer.phrases(of: score).phrases.first))
+        let audio = try renderer.render(score).audio
+        for (i, sample) in phrase.samples.enumerated() { #expect(abs(audio[phrase.start + i] - sample * 0.70710678) < 1e-6) }
+    }
+
     @Test func playsWhatTheRendererRenders() throws {
         let (score, renderer) = song("plain")
         let session = RenderSession(renderer: renderer)

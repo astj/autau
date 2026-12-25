@@ -114,6 +114,7 @@ public struct EditorView: View {
                 Label(songTitle, systemImage: "music.note").lineLimit(1)
             }
             .accessibilityLabel("曲: \(songTitle)")
+            if model.instrument.renderers.count > 1 || model.status.missingRenderer != nil { rendererMenu }
             if let export = actions.export {
                 button("wav を書き出す", "square.and.arrow.up", action: export).disabled(model.document.score.notes.isEmpty)
             }
@@ -126,6 +127,23 @@ public struct EditorView: View {
                 .popover(isPresented: $isShowingSettings) { SettingsView(model: model) }
         }
         .buttonStyle(.bordered)
+    }
+
+    /// As in the head of a track in OpenUtau.
+    private var rendererMenu: some View {
+        Menu {
+            // EditorView has a Picker of its own.
+            SwiftUI.Picker("レンダラー", selection: Binding(get: { model.status.renderer }, set: { model.setRenderer($0) })) {
+                ForEach(model.instrument.renderers, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.inline)
+            ForEach(model.instrument.renderers.compactMap(\.explanation), id: \.self) { Text($0) }
+        } label: {
+            // The names differ at their ends.
+            Label(model.status.renderer.rawValue, systemImage: "gearshape").lineLimit(1).truncationMode(.head)
+        }
+        .accessibilityLabel("レンダラー: \(model.status.renderer.rawValue)")
+        .help("レンダラー（合成方法）を選びます。")
     }
 
     /// Not while text is typed, where these keys are for the text.
@@ -193,6 +211,9 @@ public struct EditorView: View {
                     Text("DAW を再生すると歌います（鍵盤や MIDI では鳴りません）")
                 }
             }
+            if let missing = model.status.missingRenderer {
+                Text("\(missing) はここでは使えないため、\(model.status.renderer.rawValue) で鳴らします。").foregroundColor(.orange)
+            }
             if !model.status.problems.isEmpty {
                 Label("歌えない音 \(model.status.problems.count)", systemImage: "exclamationmark.triangle").foregroundColor(.orange)
             }
@@ -215,6 +236,16 @@ public struct EditorView: View {
         guard seconds.isFinite, abs(seconds) < 1e6 else { return "–" }
         let tenths = Int((abs(seconds) * 10).rounded(.down))
         return String(format: "%@%d:%02d.%d", seconds <= -0.1 ? "-" : "", tenths / 600, tenths / 10 % 60, tenths % 10)
+    }
+}
+
+private extension Instrument.RendererName {
+    /// For what the name does not tell.
+    var explanation: String? {
+        switch self {
+        case .worldlineR: nil
+        case .worldlineR11: "R1.1 は、初めて使う音の準備に時間がかかります。"
+        }
     }
 }
 

@@ -8,23 +8,54 @@ public final class OnnxNetwork: SeparationNetwork, @unchecked Sendable {
         public var description: String
     }
 
-    private let network: OpaquePointer
-
-    /// - Parameters:
-    ///   - library: the shared library of ONNX Runtime, 1.23 or later. It is loaded once and stays.
-    ///   - model: `model.onnx` of the `hnsep_240512` package of OpenUtau.
-    public init(library: URL, model: URL, threads: Int = min(4, ProcessInfo.processInfo.activeProcessorCount)) throws {
-        network = try Self.attempt { message, size in
-            guard let runtime = aon_load_runtime(library.path, message, size) else { return nil }
-            return aon_create(runtime, model.path, Int32(threads), message, size)
-        }
+    /// Where ONNX Runtime is, 1.23 or later.
+    public enum Runtime: Sendable {
+        /// A shared library. It is loaded once and stays.
+        case library(URL)
+        /// One that the program has inside: what its `OrtGetApiBase` returns.
+        case linked(@Sendable () -> UnsafeRawPointer?)
     }
 
-    deinit { aon_destroy(network) }
+    private let runtime: Runtime
+    private let model: URL
+    private let threads: Int32
+    /// Only set with `lock` held. Takes some 60 MB, so it waits until it is needed.
+    private var loaded: OpaquePointer?
+    private let lock = NSLock()
+
+    /// Loads nothing yet.
+    /// - Parameter model: `model.onnx` of the `hnsep_240512` package of OpenUtau.
+    public init(runtime: Runtime, model: URL, threads: Int = min(4, ProcessInfo.processInfo.activeProcessorCount)) {
+        self.runtime = runtime
+        self.model = model
+        self.threads = Int32(threads)
+    }
+
+    deinit { aon_destroy(loaded) }
+
+    /// Finds out early whether it works.
+    public func load() throws { _ = try ready() }
+
+    /// Fails when the runtime or the model cannot be read. Tries again the next time.
+    private func ready() throws -> OpaquePointer {
+        try lock.withLock {
+            if let loaded { return loaded }
+            let network = try Self.attempt { message, size -> OpaquePointer? in
+                let base: UnsafeRawPointer? = switch runtime {
+                case .library(let library): aon_load_runtime(library.path, message, size)
+                case .linked(let base): base()
+                }
+                return base.flatMap { aon_create($0, model.path, threads, message, size) }
+            }
+            loaded = network
+            return network
+        }
+    }
 
     public func mask(for spectrum: [Float], frames: Int) throws -> [Float] {
         let shape = [1, 2, Int64(HarmonicSeparator.bins), Int64(frames)]
         precondition(spectrum.count == 2 * HarmonicSeparator.bins * frames)
+        let network = try ready()
         var mask = [Float](repeating: 0, count: spectrum.count)
         _ = try Self.attempt { message, size in
             aon_run(network, spectrum, shape, shape.count, &mask, message, size) ? true : nil

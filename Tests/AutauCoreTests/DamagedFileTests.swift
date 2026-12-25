@@ -58,7 +58,7 @@ struct DamagedFileTests {
         let score = try UST.parse(Data(ust.utf8))
         _ = try JSONEncoder().encode(score)
         let renderer = Renderer(voicebank: try Voicebank(directory: directory),
-                                separator: withR11 ? HarmonicSeparator(network: EvenMask(real: 0.8)) : nil)
+                                engine: withR11 ? .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8))) : .worldlineR)
         let (phrases, problems) = renderer.phrases(of: score)
         for phrase in phrases {
             let rendered = try renderer.render(phrase)
