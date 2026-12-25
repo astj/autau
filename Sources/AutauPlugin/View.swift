@@ -24,7 +24,7 @@ final class ViewFactory: NSObject, AUCocoaUIBase {
         // Hosts call this on the main thread.
         return MainActor.assumeIsolated {
             let view = NSHostingView(rootView: InstrumentView(instrument: instrument))
-            view.frame = NSRect(x: 0, y: 0, width: 480, height: 300)
+            view.frame = NSRect(x: 0, y: 0, width: 560, height: 360)
             return view
         }
     }
@@ -34,6 +34,7 @@ final class ViewFactory: NSObject, AUCocoaUIBase {
 struct InstrumentView: View {
     let instrument: Instrument
     @State private var startBeat = ""
+    @State private var lyrics = ""
     @State private var message = ""
 
     var body: some View {
@@ -41,7 +42,7 @@ struct InstrumentView: View {
             content(instrument.document, session: instrument.session.status, kernel: instrument.session.kernel.status)
         }
         .padding()
-        .frame(minWidth: 480, minHeight: 300, alignment: .topLeading)
+        .frame(minWidth: 560, minHeight: 360, alignment: .topLeading)
         .onAppear { startBeat = String(instrument.document.startBeat) }
     }
 
@@ -55,7 +56,21 @@ struct InstrumentView: View {
             GridRow {
                 Text("曲")
                 Text(document.score.notes.isEmpty ? "なし" : "\(document.score.name)（\(document.score.notes.count) 音）").lineLimit(2)
-                Button("UST を開く…") { chooseSong() }
+                Button("UST / MIDI を開く…") { chooseSong() }
+            }
+            GridRow {
+                Text("歌詞を入れる")
+                TextField("先頭の音符から順に（例: かえるのうたが）", text: $lyrics)
+                    .onSubmit { setLyrics() }
+                Button("入れる") { setLyrics() }
+            }
+            GridRow {
+                Text("編集")
+                HStack {
+                    Button("元に戻す") { instrument.undo() }.disabled(!instrument.canUndo)
+                    Button("やり直す") { instrument.redo() }.disabled(!instrument.canRedo)
+                }
+                .gridCellColumns(2)
             }
             GridRow {
                 Text("曲の開始位置")
@@ -117,16 +132,21 @@ struct InstrumentView: View {
 
     private func chooseSong() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "ust") ?? .data]
+        panel.allowedContentTypes = SongFile.extensions.compactMap { UTType(filenameExtension: $0) }
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             do {
-                instrument.setScore(try UST.load(contentsOf: url))
-                message = ""
+                let parts = try SongFile.load(contentsOf: url)
+                instrument.setScore(parts[0])
+                message = parts.count == 1 ? "" : "\(parts.count) パートのうち、最初の「\(parts[0].name)」を読み込みました。"
             } catch {
                 message = "\(url.lastPathComponent) を読めません: \(error)"
             }
         }
+    }
+
+    private func setLyrics() {
+        instrument.editScore { $0.setLyrics(lyrics) }
     }
 
     private func setStartBeat() {

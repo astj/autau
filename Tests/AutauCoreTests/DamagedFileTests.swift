@@ -109,6 +109,15 @@ struct DamagedFileTests {
         }
     }
 
+    @Test func damagedMIDI() {
+        var random = Random(state: 1)
+        for _ in 0..<2000 {
+            for score in (try? MIDIFile.parse(damage(MIDITests.song, header: 30, &random))) ?? [] {
+                #expect(score.notes.allSatisfy { $0.duration > 0 })
+            }
+        }
+    }
+
     private struct Random: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

@@ -2,7 +2,7 @@
 
 UTAU 音源を Logic Pro で歌わせる Audio Unit を目指す、開発初期のプロジェクトです。合成エンジンと音源まわりの処理は [OpenUtau](https://github.com/openutau/OpenUtau) を元にしています。
 
-今できるのは、UST と UTAU 音源を読み込んで鳴らすところまでです。Audio Unit は macOS の自動テストで Apple の検証ツール `auval` に合格していますが、**Logic Pro での動作はまだ確認していません。** 音符や歌詞を編集する画面もまだありません。設計と進み具合は [docs/design.md](docs/design.md) にあります。
+今できるのは、UST や MIDI ファイルのメロディを読み込み、歌詞を入れて、UTAU 音源で鳴らすところまでです。Audio Unit は macOS の自動テストで Apple の検証ツール `auval` に合格していますが、**Logic Pro での動作はまだ確認していません。** 音符を編集する画面もまだありません。設計と進み具合は [docs/design.md](docs/design.md) にあります。
 
 ## Audio Unit
 
@@ -13,14 +13,14 @@ tools/build-component.sh --install
 auval -v aumu utau Astj
 ```
 
-ソフトウェア音源の「astj」の中に「autau」として現れます。音源フォルダと UST を選ぶと、Logic の再生位置に合わせて歌います。テンポは UST に書かれたものを使うので、Logic のテンポを同じにしてください。
+ソフトウェア音源の「astj」の中に「autau」として現れます。音源フォルダと、UST か MIDI ファイルを選ぶと、Logic の再生位置に合わせて歌います。テンポは曲のファイルに書かれたものを使うので、Logic のテンポを同じにしてください。
 
 ## コマンドラインツール
 
 macOS と Linux で動きます。
 
 ```
-swift run -c release autau-cli render <音源フォルダ> <曲.ust> <出力.wav>
+swift run -c release autau-cli render <音源フォルダ> <曲.ust または 曲.mid> <出力.wav>
 ```
 
 日本語の歌詞（かな・ローマ字）は、音源に合わせて連続音（`a か`）、CVVC（`a k` + `か`）、単独音のエイリアスに変換します。音源の `presamp.ini` にも対応しています。はじめからエイリアスで書かれた UST はそのまま歌います。変換を止めたいときは `--aliases` を付けます。

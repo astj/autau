@@ -128,6 +128,38 @@ struct PluginTests {
         #expect(other.instrument.session.status.phraseCount == 0)
     }
 
+    @Test func editsCanBeUndone() throws {
+        let changes = Counter()
+        let instrument = Instrument { changes.increase() }
+        #expect(!instrument.canUndo && !instrument.canRedo)
+        instrument.undo()
+        #expect(changes.count == 0)
+        instrument.setScore(Sample.score)
+        instrument.editScore { $0.setLyrics("ら") }
+        instrument.editScore { _ in }
+        instrument.setStartBeat(3)
+        let edited = instrument.document.score
+        #expect(edited.notes[0].lyric == "ら")
+        #expect(changes.count == 3)
+        instrument.undo()
+        #expect(instrument.document.score == Sample.score)
+        #expect(instrument.document.startBeat == 3)
+        instrument.undo()
+        #expect(instrument.document.score == Score())
+        #expect(!instrument.canUndo)
+        instrument.redo()
+        instrument.redo()
+        #expect(instrument.document.score == edited)
+        instrument.undo()
+        instrument.editScore { $0.removeNotes(at: [0]) }
+        #expect(!instrument.canRedo)
+        try instrument.restore(instrument.savedState())
+        #expect(!instrument.canUndo)
+        for i in 0..<250 { instrument.editScore { $0.notes[0].tone = i } }
+        for _ in 0..<250 { instrument.undo() }
+        #expect(instrument.document.score.notes[0].tone == 49)
+    }
+
     @Test func aWindowMayOutliveTheHost() {
         var host: Host? = Host()
         let instrument = host!.instrument

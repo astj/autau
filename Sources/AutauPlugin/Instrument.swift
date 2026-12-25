@@ -31,6 +31,10 @@ public final class Instrument: @unchecked Sendable {
     private var voicebankStorage = VoicebankState.none
     /// Reading a voicebank takes a while.
     private let loading = DispatchQueue(label: "autau.voicebank", qos: .userInitiated)
+    /// Scores to go back to, the last one first to come, and those gone back from. Not saved.
+    private var undoStack: [Score] = []
+    private var redoStack: [Score] = []
+    private static let undoLimit = 200
     /// Counts the times a voicebank was asked for; only the last one matters.
     private var loadNumber = 0
 
@@ -66,7 +70,39 @@ public final class Instrument: @unchecked Sendable {
     }
 
     public func setScore(_ score: Score) {
-        change { $0.score = score }
+        editScore { $0 = score }
+    }
+
+    /// Changes the score in a way that can be undone.
+    public func editScore(_ body: (inout Score) -> Void) {
+        change { document in
+            let old = document.score
+            body(&document.score)
+            if document.score != old {
+                undoStack.append(old)
+                undoStack.removeFirst(max(0, undoStack.count - Self.undoLimit))
+                redoStack = []
+            }
+        }
+    }
+
+    public var canUndo: Bool { lock.withLock { !undoStack.isEmpty } }
+    public var canRedo: Bool { lock.withLock { !redoStack.isEmpty } }
+
+    public func undo() {
+        change { document in
+            guard let score = undoStack.popLast() else { return }
+            redoStack.append(document.score)
+            document.score = score
+        }
+    }
+
+    public func redo() {
+        change { document in
+            guard let score = redoStack.popLast() else { return }
+            undoStack.append(document.score)
+            document.score = score
+        }
     }
 
     public func setStartBeat(_ beat: Double) {
@@ -74,11 +110,13 @@ public final class Instrument: @unchecked Sendable {
     }
 
     private func change(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) {
-        apply(reloadsVoicebank: reloadsVoicebank, body)
+        guard apply(reloadsVoicebank: reloadsVoicebank, body) else { return }
         changeLock.withLock { onChange?() }
     }
 
-    private func apply(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) {
+    /// Calls `body` with the lock held. Returns whether there is something new to save.
+    @discardableResult
+    private func apply(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         let old = documentStorage
@@ -92,6 +130,7 @@ public final class Instrument: @unchecked Sendable {
         } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases, case .loaded(let voicebank) = voicebankStorage {
             setRenderer(voicebank)
         }
+        return document != old
     }
 
     /// With the lock held.
@@ -152,6 +191,10 @@ public final class Instrument: @unchecked Sendable {
             throw RestoreError.tooNew
         }
         let document = try JSONDecoder().decode(SavedState.self, from: data).document
-        apply { $0 = document }
+        apply {
+            $0 = document
+            undoStack = []
+            redoStack = []
+        }
     }
 }

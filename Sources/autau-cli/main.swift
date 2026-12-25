@@ -20,7 +20,7 @@ case ("render", 4):
         let clock = ContinuousClock()
         let start = clock.now
         let voicebank = try Voicebank(directory: paths[0])
-        let score = try UST.load(contentsOf: paths[1])
+        let score = try SongFile.load(contentsOf: paths[1])[0]
         let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer).render(score)
         try WaveFile(samples: audio).data().write(to: paths[2])
         for problem in problems {
@@ -49,7 +49,7 @@ case ("make-test-data", 2):
     }
 default:
     fail("""
-        usage: autau-cli render [--aliases] <voicebank folder> <file.ust> <output.wav>
+        usage: autau-cli render [--aliases] <voicebank folder> <file.ust|file.mid> <output.wav>
                    --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
                autau-cli make-test-data <folder>
                    write synthetic voicebanks and songs
