@@ -104,7 +104,7 @@ public final class EditorModel: ObservableObject {
         case .failed(let error):
             status.voicebank = "読めません"
             status.isVoicebankMissing = true
-            status.error = "音源 \(document.voicebankPath ?? "") を読めません: \(error)"
+            status.error = "音源「\(document.voicebankPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")」を読めません: \(error)"
         }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
@@ -230,15 +230,21 @@ public final class EditorModel: ObservableObject {
     }
 
     func undo() {
-        lyricIndex = nil
+        forgetPlaces()
         instrument.undo()
         refresh()
     }
 
     func redo() {
-        lyricIndex = nil
+        forgetPlaces()
         instrument.redo()
         refresh()
+    }
+
+    /// Other notes may be at these indices afterwards.
+    private func forgetPlaces() {
+        lyricIndex = nil
+        selection = []
     }
 
     /// - Parameter isPicked: by the user, from anywhere.
@@ -270,7 +276,8 @@ public final class EditorModel: ObservableObject {
             openScore(score)
         } else {
             prepareForSong()
-            instrument.setScore(score)
+            // In order, as what synthesis says about notes goes by their indices.
+            instrument.setScore(score.limited)
             openedSongs += 1
             refresh()
         }

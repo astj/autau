@@ -92,6 +92,13 @@ public struct WaveFile: Sendable {
         return Data(bytes)
     }
 
+    /// As a whole no louder than a file of integers can hold, and by how many decibels it was turned down for that.
+    public func withoutClipping() -> (file: WaveFile, reduction: Double) {
+        let peak = samples.lazy.filter(\.isFinite).map(abs).max() ?? 0
+        guard peak > 1 else { return (self, 0) }
+        return (WaveFile(samples: samples.map { $0 / peak }, sampleRate: sampleRate), 20 * log10(Double(peak)))
+    }
+
     /// Band-limited conversion (Hann-windowed sinc). Voicebanks are nearly all 44.1 kHz already.
     public func resampled(to rate: Int) -> WaveFile {
         if rate == sampleRate || samples.isEmpty {

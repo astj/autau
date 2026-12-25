@@ -148,9 +148,21 @@ public final class RenderSession: @unchecked Sendable {
         return true
     }
 
-    /// The whole song from its start on, once `waitUntilFinished` is done. Phrases that failed are silent.
-    public func mixdown() -> WaveFile {
+    public struct Mixdown: Sendable {
+        /// What was sung. It may have changed since `waitUntilFinished`.
+        public var score: Score
+        public var isFinished: Bool
+        /// Phrases that failed are silent.
+        public var errors: [RenderError]
+        /// Empty when there is nothing to sing.
+        public var audio: WaveFile
+    }
+
+    /// The whole song from its start on, once `waitUntilFinished` is done.
+    public func mixdown() -> Mixdown {
         condition.lock()
+        let score = plan?.request.score ?? Score(), isFinished = isFinished
+        let errors = (plan?.items ?? []).compactMap { self.errors[$0.key] }
         let sampleRate = plan?.request.sampleRate ?? Renderer.sampleRate
         let parts = (plan?.items ?? []).compactMap { item in clips[item.key].map { (start: item.start, clip: $0.clip) } }
         condition.unlock()
@@ -160,7 +172,7 @@ public final class RenderSession: @unchecked Sendable {
                 audio[part.start + k] += part.clip.samples[k]
             }
         }
-        return WaveFile(samples: audio, sampleRate: sampleRate)
+        return Mixdown(score: score, isFinished: isFinished, errors: errors, audio: WaveFile(samples: audio, sampleRate: sampleRate))
     }
 
     /// How many phrases were rendered so far.

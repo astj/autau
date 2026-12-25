@@ -73,6 +73,7 @@ struct ScoreEditingTests {
         #expect(Score.syllables(of: "かえるの、うた！ 「きゃ」・\nよ～") == ["か", "え", "る", "の", "う", "た", "きゃ", "・", "よ", "+"])
         #expect(Score.syllables(of: " ka e+ ー らlaら") == ["ka", "e+", "+", "ら", "la", "ら"])
         #expect(Score.syllables(of: "ゃあ") == ["ゃ", "あ"])
+        #expect(Score.syllables(of: "らゔぃう\u{3099}") == ["ら", "ヴぃ", "ヴ"])
         #expect(Score.syllables(of: " \n。") == [])
     }
 

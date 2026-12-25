@@ -15,13 +15,17 @@ public struct SongLibrary: Sendable {
         for folder in [songs, voicebanks] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
+        VoicebankInstaller.removeLeftovers(in: voicebanks)
     }
 
     public struct Item: Identifiable, Hashable, Sendable {
         public var url: URL
         public var modified: Date
         public var id: URL { url }
-        public var name: String { url.deletingPathExtension().lastPathComponent }
+        /// Only songs have an extension; what follows a point in the name of a folder belongs to it, as in "Ver.2.00".
+        public var name: String {
+            url.pathExtension == SongLibrary.songExtension ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+        }
     }
 
     /// The last changed one first.

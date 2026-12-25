@@ -24,6 +24,8 @@ struct PianoRollView: View {
     /// The drag that goes on, and the rectangle it selects notes with.
     @State private var drag: NoteDrag?
     @State private var range: CGRect?
+    /// Goes back by itself, also when the system takes the touch away and the drag never ends.
+    @GestureState private var isTouching = false
     @FocusState private var isTyping: Bool
     /// How far down the grid was scrolled before the keyboard took its room.
     @State private var heightBeforeTyping: CGFloat?
@@ -116,6 +118,7 @@ struct PianoRollView: View {
             .contentShape(GestureArea(isEverywhere: takesAllTouches, notes: model.document.score.notes, layout: layout,
                                       origin: CGPoint(x: Self.keyboardWidth, y: Self.rulerHeight)))
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($isTouching) { _, isTouching, _ in isTouching = true }
                 .onChanged { value in
                     guard drag != nil || hypot(value.translation.width, value.translation.height) >= NoteDrag.minimumDistance else { return }
                     if drag == nil {
@@ -134,6 +137,12 @@ struct PianoRollView: View {
                     drag = nil
                     range = nil
                 })
+            .onChange(of: isTouching) { isTouching in
+                guard !isTouching, drag != nil else { return }
+                drag = nil
+                range = nil
+                model.show(nil)
+            }
     }
 
     private var takesAllTouches: Bool {

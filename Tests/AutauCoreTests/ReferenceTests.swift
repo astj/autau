@@ -157,7 +157,12 @@ struct ReferenceTests {
     }
 
     @Test(arguments: songs) func audioMatches(_ song: String) throws {
-        let (score, dump) = try load(song)
+        var (score, dump) = try load(song)
+        // OpenUtau's WORLDLINE-R leaves these out.
+        for expression in [NoteExpression.gender, .breath, .modulation] {
+            score.defaultExpressions[expression] = nil
+            for i in score.notes.indices { score.notes[i].expressions[expression] = nil }
+        }
         let renderer = renderer(for: song)
         for (phrase, other) in zip(renderer.phrases(of: score).phrases, dump.phrases) {
             let rendered = try renderer.render(phrase)

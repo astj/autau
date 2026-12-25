@@ -34,7 +34,8 @@ public final class Renderer: Sendable {
                 throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
             }
         }
-        let samples = Worldline.synthesize(Worldline.blend(segments, f0: phrase.f0))
+        let (features, voice) = Worldline.blend(segments, f0: phrase.f0)
+        let samples = Worldline.synthesize(features, voice: voice)
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
     }
 

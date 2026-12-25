@@ -25,7 +25,11 @@ struct AutauApp: App {
             ContentView(workspace: workspace)
                 .onChange(of: phase) { if $0 != .active { workspace.save() } }
                 .onOpenURL { url in
-                    if ["zip"].contains(url.pathExtension.lowercased()) { workspace.importVoicebank(url) } else { workspace.model.openSong(url) }
+                    if url.pathExtension.lowercased() == "zip" {
+                        workspace.importVoicebank(url)
+                    } else {
+                        workspace.closeSheet { workspace.model.openSong(url) }
+                    }
                 }
         }
     }
@@ -68,7 +72,9 @@ private struct ContentView: View {
         .fileExporter(isPresented: Binding(get: { workspace.export != nil }, set: { if !$0 { workspace.export = nil } }),
                       document: workspace.export, contentType: .wav, defaultFilename: workspace.model.document.score.name) { result in
             switch result {
-            case .success(let url): workspace.model.message = "\(url.lastPathComponent) に書き出しました。"
+            case .success(let url):
+                let note = workspace.exportReduction > 0 ? String(format: "音が割れないよう、全体の音量を %.1f dB 下げてあります。", workspace.exportReduction) : ""
+                workspace.model.message = "\(url.lastPathComponent) に書き出しました。\(note)"
             case .failure(let error): workspace.error = error.localizedDescription
             }
         }

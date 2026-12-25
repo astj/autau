@@ -26,6 +26,13 @@ enum Worldline {
         var count: Int { f0.count }
     }
 
+    /// How the voice is changed on each frame.
+    struct Voice {
+        /// As the engine takes them: from 0 to 1, with 0.5 for no change.
+        var gender: [Double]
+        var breathiness: [Double]
+    }
+
     // MARK: Engine calls
 
     /// pYIN pitch, 0 where unvoiced.
@@ -53,16 +60,15 @@ enum Worldline {
         return features
     }
 
-    static func synthesize(_ features: Features) -> [Float] {
+    static func synthesize(_ features: Features, voice: Voice) -> [Float] {
         let count = features.count
         var features = features
+        var voice = voice
         var output = [Double](repeating: 0, count: Int(WorldSynthesisSampleCount(Int32(count), frameMs, Int32(sampleRate))))
-        var gender = [Double](repeating: 0.5, count: count)
-        var tension = gender
-        var breathiness = gender
+        var tension = [Double](repeating: 0.5, count: count)
         var voicing = [Double](repeating: 1, count: count)
         _ = WorldSynthesis(&features.f0, Int32(count), &features.spectrum, false, Int32(bins), &features.aperiodicity, false, Int32(fftSize),
-                           frameMs, Int32(sampleRate), &output, &gender, &tension, &breathiness, &voicing)
+                           frameMs, Int32(sampleRate), &output, &voice.gender, &tension, &voice.breathiness, &voicing)
         return output.map { Float($0) }
     }
 }
@@ -71,6 +77,8 @@ enum Worldline {
 struct SourceSample {
     var samples: [Float]
     var f0: [Double]
+    /// Of the voiced frames.
+    let averageF0: Double
     var peak: Float
 
     init(contentsOf file: URL) throws {
@@ -81,6 +89,8 @@ struct SourceSample {
         } else {
             f0 = Worldline.estimateF0(samples)
         }
+        let voiced = f0.filter { $0 > Worldline.f0Floor }
+        averageF0 = voiced.isEmpty ? 0 : voiced.reduce(0, +) / Double(voiced.count)
     }
 
     /// Above any voice; damaged files have such values, which the analysis cannot take.
@@ -104,6 +114,11 @@ struct AnalyzedSegment {
     enum Failure: Error { case emptyRange }
 
     let features: Worldline.Features
+    /// What to multiply the pitch of each of those frames by.
+    let modulation: [Double]
+    /// See `Worldline.Voice`.
+    let gender: Double
+    let breathiness: Double
     /// Frames of `features` before the segment starts; negative when the segment starts first.
     let skip: Int
     /// Phrase frames: start, end of the fade-in, start of the fade-out, end.
@@ -122,11 +137,13 @@ struct AnalyzedSegment {
         // Only the frames that will sound.
         let used = max(0, skipped)..<max(0, skipped, skipped + end - start)
         skip = min(0, skipped)
-        features = try Self.stretch(segment, frames: used, source: source, cache: cache)
+        (features, modulation) = try Self.stretch(segment, frames: used, source: source, cache: cache)
+        gender = 0.5 + Double(segment.gender) * 0.005
+        breathiness = Double(segment.breath) * 0.01
     }
 
     private static func stretch(_ segment: Phrase.Segment, frames: Range<Int>, source: SourceSample,
-                                cache: AnalysisCache) throws -> Worldline.Features {
+                                cache: AnalysisCache) throws -> (Worldline.Features, modulation: [Double]) {
         let frameMs = Worldline.frameMs
         let hop = Worldline.hopSize
         let totalMs = Double(source.samples.count) / Double(Worldline.sampleRate) * 1000
@@ -161,6 +178,8 @@ struct AnalyzedSegment {
         let count = frames.count
         var result = Worldline.Features(f0: .init(repeating: 0, count: count), spectrum: .init(repeating: 0, count: count * bins),
                                         aperiodicity: .init(repeating: 0, count: count * bins))
+        let deviation = f0.map { Self.modulation(of: $0, average: source.averageF0, amount: segment.modulation) }
+        var modulation = [Double](repeating: 1, count: count)
         for i in 0..<count {
             let ms = Double(frames.lowerBound + i) * frameMs
             let sourceMs = ms < consonantMs ? ms * consonantSpeed : segment.consonant + (ms - consonantMs) * vowelSpeed
@@ -169,6 +188,7 @@ struct AnalyzedSegment {
             let next = min(index + 1, f0.count - 1)
             let t = index + 1 < f0.count ? position - Double(index) : 0
             result.f0[i] = f0[index] * (1 - t) + f0[next] * t
+            modulation[i] = deviation[index] * (1 - t) + deviation[next] * t
             for k in 0..<bins {
                 result.spectrum[i * bins + k] = Double(analyzed.spectrum[index * bins + k]) * (1 - t)
                     + Double(analyzed.spectrum[next * bins + k]) * t
@@ -176,7 +196,13 @@ struct AnalyzedSegment {
                     + Double(analyzed.aperiodicity[next * bins + k]) * t
             }
         }
-        return result
+        return (result, modulation)
+    }
+
+    /// How far the sample's own pitch is from its average there. Values far off are mistakes of the pitch detection.
+    private static func modulation(of f0: Double, average: Double, amount: Int) -> Double {
+        guard amount != 0, f0 > Worldline.f0Floor, average > 0, abs(log2(f0 / average)) < 0.5 else { return 1 }
+        return pow(f0 / average, Double(amount) * 0.01)
     }
 
     /// Brings the peak towards 0.5. Mostly unvoiced ranges go by the peak of the whole file instead of their own,
@@ -192,10 +218,12 @@ struct AnalyzedSegment {
 
 extension Worldline {
     /// Cross-fades the segments and puts the phrase's pitch on them.
-    static func blend(_ segments: [AnalyzedSegment], f0 curve: [Double]) -> Features {
+    static func blend(_ segments: [AnalyzedSegment], f0 curve: [Double]) -> (Features, voice: Voice) {
         let count = (segments.map(\.end).max() ?? -1) + 1
         var result = Features(f0: .init(repeating: 0, count: count), spectrum: .init(repeating: 1e-12, count: count * bins),
                               aperiodicity: .init(repeating: 1, count: count * bins))
+        var voice = Voice(gender: .init(repeating: 0.5, count: count), breathiness: .init(repeating: 0.5, count: count))
+        var modulation = [Double](repeating: 1, count: count)
         var isUsed = [Bool](repeating: false, count: count)
         for segment in segments {
             let features = segment.features
@@ -216,6 +244,9 @@ extension Worldline {
                     result.f0[frame] = features.f0[source]
                 }
                 let (old, new) = isUsed[frame] ? (1 - weight, weight) : (0, 1)
+                voice.gender[frame] = voice.gender[frame] * old + segment.gender * new
+                voice.breathiness[frame] = voice.breathiness[frame] * old + segment.breathiness * new
+                modulation[frame] = modulation[frame] * old + segment.modulation[source] * new
                 for k in 0..<bins {
                     result.spectrum[frame * bins + k] += features.spectrum[source * bins + k] * weight
                     result.aperiodicity[frame * bins + k] = result.aperiodicity[frame * bins + k] * old + features.aperiodicity[source * bins + k] * new
@@ -231,8 +262,8 @@ extension Worldline {
             }
         }
         for frame in 0..<count where result.f0[frame] > f0Floor {
-            result.f0[frame] = frame < curve.count ? curve[frame] : curve.last ?? 0
+            result.f0[frame] = (frame < curve.count ? curve[frame] : curve.last ?? 0) * modulation[frame]
         }
-        return result
+        return (result, voice)
     }
 }
