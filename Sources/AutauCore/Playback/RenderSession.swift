@@ -148,6 +148,21 @@ public final class RenderSession: @unchecked Sendable {
         return true
     }
 
+    /// The whole song from its start on, once `waitUntilFinished` is done. Phrases that failed are silent.
+    public func mixdown() -> WaveFile {
+        condition.lock()
+        let sampleRate = plan?.request.sampleRate ?? Renderer.sampleRate
+        let parts = (plan?.items ?? []).compactMap { item in clips[item.key].map { (start: item.start, clip: $0.clip) } }
+        condition.unlock()
+        var audio = [Float](repeating: 0, count: max(0, parts.map { $0.start + $0.clip.samples.count }.max() ?? 0))
+        for part in parts {
+            for k in max(0, -part.start)..<max(0, -part.start, part.clip.samples.count) {
+                audio[part.start + k] += part.clip.samples[k]
+            }
+        }
+        return WaveFile(samples: audio, sampleRate: sampleRate)
+    }
+
     /// How many phrases were rendered so far.
     var renderCount: Int { condition.withLock { renderCountStorage } }
 

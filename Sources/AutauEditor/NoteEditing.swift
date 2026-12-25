@@ -44,7 +44,7 @@ extension PianoRollLayout {
 /// How notes are edited at the moment.
 struct EditorSettings: Equatable {
     var tool = EditorTool.select
-    var step = GridStep.sixteenth
+    var step = GridStep.eighth
     /// Of notes that are drawn with a tap.
     var noteLength = 480
     static let lyric = "あ"

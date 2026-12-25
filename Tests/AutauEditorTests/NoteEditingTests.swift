@@ -5,7 +5,7 @@ import Testing
 
 struct NoteEditingTests {
     private let layout = PianoRollLayout(pointsPerQuarter: 48, rowHeight: 20)
-    private var settings = EditorSettings()
+    private var settings = EditorSettings(step: .sixteenth)
 
     /// Three quarters, with a rest before the last.
     private let content = EditorContent(score: Score(notes: [

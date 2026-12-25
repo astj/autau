@@ -50,6 +50,10 @@ public final class EditorModel: ObservableObject {
     private(set) var timeAxis: TimeAxis
     /// Those of `content`.
     private(set) var pitchLines: [PitchLine]
+    /// Those of a file that was opened, to choose from.
+    @Published var parts: [Score] = []
+    /// Takes songs that are read from files, where they should not replace this one.
+    public var openScore: ((Score) -> Void)?
     /// Goes up with each song that is opened here.
     @Published private(set) var openedSongs = 0
 
@@ -70,8 +74,11 @@ public final class EditorModel: ObservableObject {
         return player == nil || kernel.is_playing ? kernel.seconds : cursor
     }
 
+    /// The place on the grid next to the cursor, or to the host's position.
+    var cursorTick: Int { max(0, settings.step.rounded(Double(timeAxis.tick(atMilliseconds: playhead * 1000)))) }
+
     /// Looks for changes; call it a few times a second.
-    func refresh() {
+    public func refresh() {
         let document = instrument.document
         if document != self.document {
             let changesTempo = document.score.tempos != self.document.score.tempos
@@ -183,8 +190,7 @@ public final class EditorModel: ObservableObject {
 
     /// At the cursor, or at the host's position.
     func paste() {
-        let tick = settings.step.rounded(Double(timeAxis.tick(atMilliseconds: playhead * 1000)))
-        change { $0.paste(clipboard, at: max(0, tick)) }
+        change { $0.paste(clipboard, at: cursorTick) }
     }
 
     func selectAll() { selection = IndexSet(document.score.notes.indices) }
@@ -209,6 +215,7 @@ public final class EditorModel: ObservableObject {
     func submitLyric() {
         guard let last = commitLyric(), last + 1 < document.score.notes.count else {
             lyricIndex = nil
+            if let last = document.score.notes.indices.last { selection = [last] }
             return
         }
         beginLyric(at: last + 1)
@@ -234,23 +241,46 @@ public final class EditorModel: ObservableObject {
         refresh()
     }
 
-    public func openVoicebank(_ url: URL) {
-        keepAccess(to: url)
+    /// - Parameter isPicked: by the user, from anywhere.
+    public func openVoicebank(_ url: URL, isPicked: Bool = true) {
+        if isPicked { keepAccess(to: url) }
         instrument.setVoicebank(path: url.path)
         refresh()
     }
 
+    /// Reads a UST or MIDI file. Asks which part to take when there are several.
     public func openSong(_ url: URL) {
         keepAccess(to: url)
         do {
             let parts = try SongFile.load(contentsOf: url)
-            prepareForSong()
-            instrument.setScore(parts[0])
-            openedSongs += 1
-            message = parts.count == 1 ? "" : "\(parts.count) パートのうち、最初の「\(parts[0].name)」を読み込みました。"
+            message = ""
+            if parts.count == 1 {
+                openPart(parts[0])
+            } else {
+                self.parts = parts
+            }
         } catch {
             message = "\(url.lastPathComponent) を読めません: \(error)"
         }
+    }
+
+    func openPart(_ score: Score) {
+        parts = []
+        if let openScore {
+            openScore(score)
+        } else {
+            prepareForSong()
+            instrument.setScore(score)
+            openedSongs += 1
+            refresh()
+        }
+    }
+
+    /// Goes on with another song, without a way back to this one.
+    public func open(_ document: Instrument.Document) {
+        prepareForSong()
+        instrument.open(document)
+        openedSongs += 1
         refresh()
     }
 

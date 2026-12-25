@@ -25,6 +25,8 @@ struct PianoRollView: View {
     @State private var drag: NoteDrag?
     @State private var range: CGRect?
     @FocusState private var isTyping: Bool
+    /// How far down the grid was scrolled before the keyboard took its room.
+    @State private var heightBeforeTyping: CGFloat?
     /// The song that was scrolled to when it was opened.
     @State private var shownSong: String?
 
@@ -191,7 +193,12 @@ struct PianoRollView: View {
                 .offset(x: Self.keyboardWidth + frame.minX - offset.x, y: Self.rulerHeight + frame.midY - 15 - offset.y)
                 .onAppear {
                     isTyping = true
+                    heightBeforeTyping = offset.y
                     reveal(index, grid: grid)
+                }
+                .onDisappear {
+                    if let y = heightBeforeTyping { scroll(to: CGPoint(x: offset.x, y: y)) }
+                    heightBeforeTyping = nil
                 }
                 .onChange(of: isTyping) { isTyping in
                     guard !isTyping else { return }

@@ -211,6 +211,7 @@ struct RenderSessionTests {
         #expect(session.status.phraseCount == 3)
         #expect(session.status.problems == [RenderProblem(noteIndex: 11, kind: .unknownAlias("ゑ"))])
         let expected = try renderer.render(score).audio
+        #expect(session.mixdown().samples == expected)
         for block in [64, 1000] {
             var host = Host(kernel: session.kernel, isOffline: true)
             #expect(host.play(expected.count, block: block) == expected)

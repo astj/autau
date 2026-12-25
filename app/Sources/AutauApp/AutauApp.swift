@@ -1,67 +1,73 @@
-import AutauCore
 import AutauEditor
-import AutauTestKit
-import AVFAudio
-import CPlayer
-import CRenderKernel
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Opens with a made-up voicebank and song. Another song with `-song <name>`, from `SampleSongs`; `-song none` for nothing.
 @main
 struct AutauApp: App {
-    private let instrument = Instrument()
-    private let model: EditorModel
-
-    init() {
-        model = EditorModel(instrument: instrument, player: Player(instrument: instrument))
-        let name = UserDefaults.standard.string(forKey: "song") ?? "kana-cvvc"
-        guard let song = (SampleSongs.all + SampleSongs.random).first(where: { $0.name == name }) else { return }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("autau-sample")
-        do {
-            let voicebank = folder.appendingPathComponent(song.voicebank.rawValue)
-            let file = folder.appendingPathComponent(song.name + ".ust")
-            try song.voicebank.write(to: voicebank)
-            try song.data.write(to: file)
-            var score = try SongFile.load(contentsOf: file)[0]
-            if score.name.isEmpty { score.name = song.name }
-            instrument.setUsesLyricsAsAliases(!song.isJapanese)
-            instrument.setVoicebank(path: voicebank.path)
-            instrument.setScore(score)
-        } catch {
-            print("no sample song: \(error)")
-        }
-    }
+    @StateObject private var workspace = Workspace()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            EditorView(model: model)
+            ContentView(workspace: workspace)
+                .onChange(of: phase) { if $0 != .active { workspace.save() } }
+                .onOpenURL { url in
+                    if ["zip"].contains(url.pathExtension.lowercased()) { workspace.importVoicebank(url) } else { workspace.model.openSong(url) }
+                }
         }
     }
 }
 
-/// As long as the app.
-@MainActor
-private final class Player: EditorPlayer {
-    private let pointer: OpaquePointer?
+struct WaveDocument: FileDocument {
+    static let readableContentTypes = [UTType.wav]
+    var data: Data
 
-    init(instrument: Instrument) {
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
-        pointer = aap_create(instrument.session.kernel.pointer, Double(Renderer.sampleRate))
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+private struct ContentView: View {
+    @ObservedObject var workspace: Workspace
+
+    var body: some View {
+        EditorView(model: workspace.model, actions: EditorActions(
+            showVoicebanks: workspace.library.map { _ in { show(.voicebanks) } },
+            showSongs: workspace.library.map { _ in { show(.songs) } },
+            export: { workspace.exportWave() }
+        ))
+        .overlay {
+            if let activity = workspace.activity {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text(activity)
+                }
+                .padding(20)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .sheet(item: $workspace.sheet) { sheet in
+            switch sheet {
+            case .songs: SongList(workspace: workspace)
+            case .voicebanks: VoicebankList(workspace: workspace)
+            }
+        }
+        .fileExporter(isPresented: Binding(get: { workspace.export != nil }, set: { if !$0 { workspace.export = nil } }),
+                      document: workspace.export, contentType: .wav, defaultFilename: workspace.model.document.score.name) { result in
+            switch result {
+            case .success(let url): workspace.model.message = "\(url.lastPathComponent) に書き出しました。"
+            case .failure(let error): workspace.error = error.localizedDescription
+            }
+        }
+        .alert("エラー", isPresented: Binding(get: { workspace.error != nil && workspace.sheet == nil }, set: { if !$0 { workspace.error = nil } })) {
+        } message: {
+            Text(workspace.error ?? "")
+        }
     }
 
-    func play(_ instrument: Instrument, from seconds: Double) {
-        guard let pointer else { return }
-        try? AVAudioSession.sharedInstance().setActive(true)
-        let document = instrument.document
-        let tempos = TimeAxis(tempos: document.score.tempos).tempoStarts.map {
-            ark_tempo(tick: Double($0.tick), seconds: $0.ms / 1000, seconds_per_tick: $0.msPerTick / 1000)
-        }
-        if !aap_play(pointer, seconds, document.startBeat, tempos, Int32(tempos.count)) {
-            print("cannot play")
-        }
-    }
-
-    func stop() {
-        if let pointer { aap_stop(pointer) }
+    private func show(_ sheet: Workspace.Sheet) {
+        workspace.save()
+        workspace.refresh()
+        workspace.sheet = sheet
     }
 }
