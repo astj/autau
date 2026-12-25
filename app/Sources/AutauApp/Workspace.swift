@@ -26,7 +26,7 @@ final class Workspace: ObservableObject {
     /// The file of the song; nil for a sample, which is not kept.
     @Published private(set) var current: URL?
 
-    private let instrument = Instrument()
+    private let instrument = Instrument(separator: Separation.separator)
     /// For the Audio Unit.
     private let shared = SharedLibrary()
     private var saved: Instrument.Document?
