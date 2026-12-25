@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="$(OpenUtauDir)/OpenUtau.Core/OpenUtau.Core.csproj" />
+    <ProjectReference Include="$(OpenUtauDir)/OpenUtau.Plugin.Builtin/OpenUtau.Plugin.Builtin.csproj" />
   </ItemGroup>
   <PropertyGroup>
     <NativeFolder Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</NativeFolder>

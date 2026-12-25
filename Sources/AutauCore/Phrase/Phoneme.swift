@@ -18,6 +18,8 @@ struct Phoneme {
 
     let alias: String
     let noteIndex: Int
+    /// The note, with the values that apply to this phoneme.
+    let settings: Note
     /// In ticks.
     var position: Int
     var duration = 0
@@ -40,7 +42,7 @@ struct Phoneme {
     var durationMs: Double { endMs - positionMs }
 
     static func build(score: Score, layout: [NoteLayout], timeAxis: TimeAxis, voicebank: Voicebank, phonemizer: any Phonemizer) -> [Phoneme] {
-        var phonemes = place(layout: layout, voicebank: voicebank, phonemizer: phonemizer)
+        var phonemes = place(score: score, layout: layout, timeAxis: timeAxis, voicebank: voicebank, phonemizer: phonemizer)
         // Aliases that come out of order are pushed apart, from the last one back.
         for i in phonemes.indices.dropLast().reversed() {
             phonemes[i].position = min(phonemes[i].position, phonemes[i + 1].position - 10)
@@ -54,7 +56,7 @@ struct Phoneme {
                 }
             }
             if phonemes[i].problem == nil {
-                let velocity = score.value(.velocity, of: layout[phonemes[i].noteIndex].note)
+                let velocity = score.value(.velocity, of: phonemes[i].settings)
                 settleOverlap(of: i, in: &phonemes, velocity: velocity)
             }
         }
@@ -62,27 +64,53 @@ struct Phoneme {
             let fadeIn = phonemes[i].isOverlapped ? phonemes[i].overlap : 5
             let nextIsOverlapped = i + 1 < phonemes.count && phonemes[i + 1].isOverlapped
             let fadeOut = nextIsOverlapped ? phonemes[i].tailOverlap : 35
-            phonemes[i].shapeEnvelope(fadeIn: fadeIn, fadeOut: fadeOut, score: score, note: layout[phonemes[i].noteIndex].note)
+            phonemes[i].shapeEnvelope(fadeIn: fadeIn, fadeOut: fadeOut, score: score)
         }
         return phonemes
     }
 
-    private static func place(layout: [NoteLayout], voicebank: Voicebank, phonemizer: any Phonemizer) -> [Phoneme] {
+    private static func place(score: Score, layout: [NoteLayout], timeAxis: TimeAxis, voicebank: Voicebank,
+                              phonemizer: any Phonemizer) -> [Phoneme] {
         // "+" notes belong to the note they continue, so phonemizers only see the others.
         let sung = layout.indices.filter { layout[$0].extends == nil && !layout[$0].overlapsPrevious }
-        return sung.enumerated().flatMap { k, index -> [Phoneme] in
-            var note = layout[index].note
-            note.lyric = removingPhoneticHint(note.lyric)
-            let aliases = phonemizer.phonemes(for: note, previous: k > 0 ? layout[sung[k - 1]].note : nil,
-                                              next: k + 1 < sung.count ? layout[sung[k + 1]].note : nil, voicebank: voicebank)
-            return aliases.map { Phoneme(alias: $0.alias, noteIndex: index, position: note.position + $0.position) }
+        let notes = sung.map { index in
+            let (lyric, hint) = splitHint(layout[index].note.lyric)
+            return PhonemizerContext.Note(
+                lyric: lyric, hint: hint, tone: layout[index].note.tone, position: layout[index].position,
+                duration: layout[index].extendedDuration,
+                consonantStretch: pow(2, 1 - Double(score.value(.velocity, of: layout[index].note)) / 100))
         }
+        // From the last note back, since a consonant before a note takes time from the note before.
+        var result: [[Phoneme]] = []
+        var nextStart: Int?
+        for k in notes.indices.reversed() {
+            let previous = k > 0 ? notes[k - 1] : nil
+            let next = k + 1 < notes.count ? notes[k + 1] : nil
+            var note = notes[k]
+            note.duration += min(0, (nextStart ?? note.end) - note.end)
+            let aliases = phonemizer.phonemes(for: PhonemizerContext(
+                note: note, previous: previous, next: next,
+                followsPrevious: previous.map { $0.end >= note.position } ?? false,
+                leadsIntoNext: next.map { notes[k].end >= $0.position } ?? false,
+                voicebank: voicebank, timeAxis: timeAxis))
+            nextStart = aliases.first.map { note.position + $0.position }
+            result.append(aliases.map { alias in
+                var settings = layout[sung[k]].note
+                if !alias.isMain {
+                    settings.expressions[.velocity] = nil
+                }
+                settings.expressions.merge(alias.expressions) { $1 }
+                return Phoneme(alias: alias.alias, noteIndex: sung[k], settings: settings, position: note.position + alias.position)
+            })
+        }
+        return result.reversed().flatMap { $0 }
     }
 
     /// A lyric can end in a hint to phonemizers, as in "read [r eh d]".
-    private static func removingPhoneticHint(_ lyric: String) -> String {
-        guard let start = lyric.firstIndex(of: "["), let end = lyric.lastIndex(of: "]"), start < end else { return lyric }
-        return String(lyric[..<start] + lyric[lyric.index(after: end)...])
+    private static func splitHint(_ lyric: String) -> (lyric: String, hint: String?) {
+        guard let start = lyric.firstIndex(of: "["), let end = lyric.lastIndex(of: "]"), start < end else { return (lyric.trimmed, nil) }
+        let hint = String(lyric[lyric.index(after: start)..<end]).trimmed
+        return (String(lyric[..<start] + lyric[lyric.index(after: end)...]).trimmed, hint.isEmpty ? nil : hint)
     }
 
     private static func settleDuration(of i: Int, in phonemes: inout [Phoneme], layout: [NoteLayout], timeAxis: TimeAxis) {
@@ -155,10 +183,10 @@ struct Phoneme {
         phonemes[i - 1].tailOverlap = isAdjacent ? max(overlap, 0) : 0
     }
 
-    private mutating func shapeEnvelope(fadeIn: Double, fadeOut: Double, score: Score, note: Note) {
-        let volume = score.value(.volume, of: note)
-        let attack = score.value(.attack, of: note)
-        let decay = score.value(.decay, of: note)
+    private mutating func shapeEnvelope(fadeIn: Double, fadeOut: Double, score: Score) {
+        let volume = score.value(.volume, of: settings)
+        let attack = score.value(.attack, of: settings)
+        let decay = score.value(.decay, of: settings)
         let x0 = Float(-preutter)
         let x1 = Float(max(Double(x0 + 5), Double(x0) + fadeIn))
         let x2 = max(0, x1)

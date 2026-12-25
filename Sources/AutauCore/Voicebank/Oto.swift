@@ -16,6 +16,8 @@ public struct Oto: Hashable, Sendable {
     public var preutter: Double
     /// Length shared with the sound before it.
     public var overlap: Double
+    /// The voice colors it belongs to; "" is the main one.
+    public internal(set) var colors: Set<String> = [""]
 }
 
 /// A set of aliases, told apart by prefix and suffix, for a range of pitches or a voice color.

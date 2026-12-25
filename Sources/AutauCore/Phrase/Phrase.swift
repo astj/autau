@@ -63,7 +63,7 @@ public struct Phrase: Hashable, Sendable {
         let start = first.positionMs - first.preutter
         startMs = start
         lengthMs = last.endMs - first.positionMs + first.preutter
-        segments = phonemes.map { Segment($0, note: layout[$0.noteIndex].note, score: score, phraseStart: start) }
+        segments = phonemes.map { Segment($0, score: score, phraseStart: start) }
 
         // Pitch bends reach over from the notes next to the phrase.
         var notes = Array(first.noteIndex...last.noteIndex)
@@ -89,12 +89,12 @@ public struct Phrase: Hashable, Sendable {
 }
 
 private extension Phrase.Segment {
-    init(_ phoneme: Phoneme, note: Note, score: Score, phraseStart: Double) {
+    init(_ phoneme: Phoneme, score: Score, phraseStart: Double) {
         let oto = phoneme.oto!
         // By way of Float, as OpenUtau has it, which now and then loses a percent.
-        velocity = Int(score.value(.velocity, of: note) * 0.01 * 100)
-        volume = Int(score.value(.volume, of: note) * 0.01 * 100)
-        normalize = Int(score.value(.normalize, of: note))
+        velocity = Int(score.value(.velocity, of: phoneme.settings) * 0.01 * 100)
+        volume = Int(score.value(.volume, of: phoneme.settings) * 0.01 * 100)
+        normalize = Int(score.value(.normalize, of: phoneme.settings))
         alias = phoneme.alias
         file = oto.file
 

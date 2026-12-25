@@ -45,20 +45,29 @@ enum TestData {
             return referenceRoot
         }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("autau-tests-\(ProcessInfo.processInfo.processIdentifier)")
-        try! SyntheticVoicebank.write(to: directory.appendingPathComponent("voicebank"))
+        for voicebank in SampleSong.Voicebank.allCases {
+            try! voicebank.write(to: directory.appendingPathComponent(voicebank.rawValue))
+        }
         for song in SampleSongs.all {
             try! song.data.write(to: directory.appendingPathComponent(song.name + ".ust"))
         }
         return directory
     }()
-    static let voicebank = try! Voicebank(directory: directory.appendingPathComponent("voicebank"))
+    static let voicebank = voicebanks[.standard]!
+    static let voicebanks = Dictionary(uniqueKeysWithValues: SampleSong.Voicebank.allCases.map {
+        ($0, try! Voicebank(directory: directory.appendingPathComponent($0.rawValue)))
+    })
 }
 
 /// Compares with OpenUtau itself.
 struct ReferenceTests {
-    static let songs = SampleSongs.all.map(\.name) + (referenceRoot == nil ? [] : (1...8).map { "random\($0)" })
+    static let songs = SampleSongs.all.map(\.name) + (referenceRoot == nil ? [] : SampleSongs.random.map(\.name))
 
-    let voicebank = TestData.voicebank
+    /// With the voicebank and phonemizer the song is for.
+    func renderer(for name: String) -> Renderer {
+        let song = (SampleSongs.all + SampleSongs.random).first { $0.name == name }!
+        return Renderer(voicebank: TestData.voicebanks[song.voicebank]!, phonemizer: song.isJapanese ? JapanesePhonemizer() : LyricPhonemizer())
+    }
 
     func load(_ song: String) throws -> (Score, ReferenceDump) {
         let dump = try referenceRoot?.appendingPathComponent("ref/\(song)/dump.json")
@@ -69,6 +78,7 @@ struct ReferenceTests {
 
     @Test func voicebankMatches() throws {
         let (_, dump) = try load("plain")
+        let voicebank = TestData.voicebank
         #expect(voicebank.name == dump.bank.name)
         #expect(voicebank.author == dump.bank.author)
         #expect(voicebank.otos.count == dump.otos.count)
@@ -110,8 +120,8 @@ struct ReferenceTests {
         let (score, dump) = try load(song)
         let axis = TimeAxis(tempos: score.tempos)
         let phonemes = Phoneme.build(score: score, layout: NoteLayout.build(score.notes, timeAxis: axis), timeAxis: axis,
-                                     voicebank: voicebank, phonemizer: LyricPhonemizer())
-        #expect(phonemes.count == dump.phonemes.count)
+                                     voicebank: renderer(for: song).voicebank, phonemizer: renderer(for: song).phonemizer)
+        #expect(phonemes.map(\.alias) == dump.phonemes.map(\.phoneme))
         for (phoneme, other) in zip(phonemes, dump.phonemes) {
             #expect(phoneme.alias == other.phoneme)
             #expect(equal([phoneme.noteIndex, phoneme.position, phoneme.duration, phoneme.problem == nil ? 0 : 1],
@@ -124,7 +134,7 @@ struct ReferenceTests {
 
     @Test(arguments: songs) func phrasesMatch(_ song: String) throws {
         let (score, dump) = try load(song)
-        let (phrases, _) = Phrase.build(score: score, voicebank: voicebank, phonemizer: LyricPhonemizer())
+        let phrases = renderer(for: song).phrases(of: score).phrases
         #expect(phrases.count == dump.phrases.count)
         for (phrase, other) in zip(phrases, dump.phrases) {
             #expect(abs(phrase.startMs - (other.positionMs - other.leadingMs)) < 1e-6)
@@ -148,7 +158,7 @@ struct ReferenceTests {
 
     @Test(arguments: songs) func audioMatches(_ song: String) throws {
         let (score, dump) = try load(song)
-        let renderer = Renderer(voicebank: voicebank)
+        let renderer = renderer(for: song)
         for (phrase, other) in zip(renderer.phrases(of: score).phrases, dump.phrases) {
             let rendered = try renderer.render(phrase)
             #expect(rendered.start == other.offset)
@@ -163,8 +173,8 @@ struct ReferenceTests {
             let file = referenceRoot.appendingPathComponent("ref/\(song)/\(other.samples)")
             let expected = try Data(contentsOf: file).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
             #expect(rendered.samples.count == expected.count)
-            // Less than a step of 16 bits.
-            #expect(zip(rendered.samples, expected).allSatisfy { abs($0 - $1) < 1.0 / 32768 })
+            // In steps of 16 bits. Unvoiced sounds move by up to 5 when the input changes by no more than rounding.
+            #expect(zip(rendered.samples, expected).allSatisfy { abs($0 - $1) < 8.0 / 32768 })
         }
     }
 

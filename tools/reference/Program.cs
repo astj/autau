@@ -1,5 +1,6 @@
 // Renders a UST with OpenUtau's own code and dumps every intermediate value that autau has to reproduce.
 // Only drives OpenUtau; nothing here is part of the plugin.
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -7,13 +8,14 @@ using OpenUtau.Api;
 using OpenUtau.Classic;
 using OpenUtau.Core;
 using OpenUtau.Core.Doc;
+using OpenUtau.Core.Execution;
 using OpenUtau.Core.Pipeline;
 using OpenUtau.Core.Render;
 using OpenUtau.Core.Util;
 using OpenUtau.Core.WorkGraph;
 
-if (args.Length != 3) {
-    Console.Error.WriteLine("usage: reference <voicebank dir> <ust file> <output dir>");
+if (args.Length != 4) {
+    Console.Error.WriteLine("usage: reference <voicebank dir> <ust file> <output dir> japanese|aliases");
     return 2;
 }
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -34,27 +36,34 @@ var track = project.tracks[0];
 track.Singer = singer;
 var part = (OpenUtau.Core.Ustx.UVoicePart)project.parts[0];
 
+// OpenUtau's UST import sets values for the first phoneme of a note only. In autau they apply to the consonants
+// around it too, except for the velocity.
+foreach (var note in part.notes) {
+    foreach (var exp in note.phonemeExpressions.Where(e => e.index == 0 && e.abbr != "vel").ToArray()) {
+        foreach (int index in exp.abbr == "norm" ? new[] { 1 } : new[] { 1, 2 }) {
+            var copy = exp.Clone();
+            copy.index = index;
+            note.phonemeExpressions.Add(copy);
+        }
+    }
+}
+
 var doc = MutableProjectBridge.FromMutable(project);
 doc.TryGetVoicePart(part.Id, out var partDoc);
 var trackDoc = doc.Tracks[0];
 var layout = PartNoteLayout.Build(partDoc, doc.TimeAxis, SingerSnapshot.FromSinger(singer));
 
-// One phoneme per note, as DefaultPhonemizer gives.
-var phonemizer = new DefaultPhonemizer();
-phonemizer.SetSinger(singer);
-var hint = new System.Text.RegularExpressions.Regex(@"\[(.*)\]");
-var raw = new List<RawPhonemeEntry>();
-foreach (var entry in layout.Entries) {
-    if (entry.OverlapError || entry.IsExtender) {
-        continue;
-    }
-    var note = partDoc.Notes[entry.Index];
-    var result = phonemizer.Process(new[] { new Phonemizer.Note {
-        lyric = hint.Replace(note.Lyric, ""), tone = note.Tone, position = note.Position, duration = entry.ClampedDuration,
-    } }, null, null, null, null, Array.Empty<Phonemizer.Note>());
-    raw.Add(new RawPhonemeEntry { NoteId = note.Id, RawPosition = note.Position, RawPhoneme = result.phonemes[0].phoneme });
-}
-var phonemes = DocValidationPipeline.ValidatePhonemes(doc, trackDoc, partDoc, layout, singer, raw.ToArray());
+// The steps between notes and phonemes are private.
+object Private(string name, params object[] arguments) => typeof(DocValidationPipeline)
+    .GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, arguments);
+var request = (PhonemizerRequest)Private("BuildPhonemizerRequest", doc, trackDoc, partDoc, layout, singer);
+request.resolveTrackPhonemizer = () => args[3] == "japanese" ? new OpenUtau.Plugin.Builtin.JapanesePresampPhonemizer() : new DefaultPhonemizer();
+// Debug builds insist on this thread.
+var worker = new DedicatedThreadLane(WorkLaneId.DocWorker, "phonemizer");
+var response = worker.RunAsync(() => PhonemizeWorkUnit.Shared.RunAsync(request).AsTask().Result).AsTask().Result;
+var state = new PartPhonemeState();
+Private("ApplyResponseToState", doc, trackDoc, partDoc, state, response);
+var phonemes = DocValidationPipeline.ValidatePhonemes(doc, trackDoc, partDoc, layout, singer, state.RawPhonemes);
 var renderer = new WorldlineRenderer(10);
 var source = PhraseSource.FromDoc(doc, trackDoc, partDoc, layout, phonemes, 0, singer, renderer);
 
@@ -110,7 +119,7 @@ var dump = new {
         n.Pitch.SnapFirst,
         points = n.Pitch.Data.Select(p => new { p.X, p.Y, shape = p.Shape.ToString() }),
         vibrato = new[] { n.Vibrato.Length, n.Vibrato.Period, n.Vibrato.Depth, n.Vibrato.In, n.Vibrato.Out, n.Vibrato.Shift, n.Vibrato.Drift },
-        expressions = n.PhonemeExpressions.Select(e => new { e.Abbr, e.Value }),
+        expressions = n.PhonemeExpressions.Where(e => e.Index == 0).Select(e => new { e.Abbr, e.Value }),
     }),
     phonemes = phonemes.Phonemes.Select(p => new {
         p.NoteIndex, p.Phoneme, p.Position, p.Duration, p.PositionMs, p.DurationMs,

@@ -1,17 +1,58 @@
 import Foundation
 
+/// A UST file, and how to sing it.
+public struct SampleSong: Sendable {
+    public enum Voicebank: String, CaseIterable, Sendable {
+        case standard = "voicebank"
+        case cvvc = "voicebank-cvvc"
+        case presamp = "voicebank-presamp"
+
+        public func write(to directory: URL) throws {
+            switch self {
+            case .standard: try SyntheticVoicebank.write(to: directory)
+            case .cvvc: try SyntheticVoicebank.writeCVVC(to: directory)
+            case .presamp: try SyntheticVoicebank.writeCVVC(to: directory, pad: "~")
+            }
+        }
+    }
+
+    public var name: String
+    public var data: Data
+    public var voicebank = Voicebank.standard
+    /// Whether lyrics are kana to find aliases for, not aliases.
+    public var isJapanese = false
+}
+
 /// UST files that go with `SyntheticVoicebank`. The melodies are made up.
 public enum SampleSongs {
-    public static let all: [(name: String, data: Data)] = [
-        ("plain", SyntheticVoicebank.sjis(plain)),
-        ("expressive", SyntheticVoicebank.sjis(expressive)),
-        ("vcv", SyntheticVoicebank.sjis(vcv)),
-        ("version2", Data(version2.utf8)),
+    public static let all: [SampleSong] = [
+        .init(name: "plain", data: SyntheticVoicebank.sjis(plain)),
+        .init(name: "expressive", data: SyntheticVoicebank.sjis(expressive)),
+        .init(name: "vcv", data: SyntheticVoicebank.sjis(vcv)),
+        .init(name: "version2", data: Data(version2.utf8)),
+        .init(name: "kana-vcv", data: SyntheticVoicebank.sjis(kana), isJapanese: true),
+        .init(name: "kana-cvvc", data: SyntheticVoicebank.sjis(kana), voicebank: .cvvc, isJapanese: true),
     ]
+
+    /// Too many to keep reference values of.
+    public static let random: [SampleSong] = (1...8).map { .init(name: "random\($0)", data: random(seed: $0, lyrics: aliases)) }
+        + SampleSong.Voicebank.allCases.enumerated().flatMap { k, voicebank in
+            (1...5).map { seed in
+                .init(name: "random-kana-\(voicebank.rawValue)\(seed)", data: random(seed: UInt64(100 + k * 10 + seed), lyrics: japanese),
+                      voicebank: voicebank, isJapanese: true)
+            }
+        }
+
+    private static let aliases = ["あ", "い", "う", "え", "お", "か", "く", "し", "そ", "ち", "て", "ぬ", "の", "み", "む", "り", "ろ", "R", "R", "+", "+",
+                                  "- か", "a き", "i く", "o さ", "e に", "u ら", "a あ", "?ま", "あ_F4", "ん"]
+    private static let japanese = ["あ", "い", "う", "え", "お", "か", "き", "く", "け", "こ", "さ", "し", "す", "せ", "そ", "た", "ち", "つ", "て", "と",
+                                   "な", "に", "ぬ", "ね", "の", "ま", "み", "む", "め", "も", "ら", "り", "る", "れ", "ろ", "R", "R", "R", "+", "+", "+",
+                                   "っ", "っ", "・", "あ・", "・い", "ka", "shi", "a", "sya", "を", "しぁ", "きゃ", "ん", "k", "s", "a k", "a か", "- さ",
+                                   "か2", "た強", "息", "あ [- か]", "[ま]", "か_F4", "ー"]
 
     /// A song of random notes with random parameters, for finding differences that nobody thought of.
     /// The same seed gives the same song.
-    public static func random(seed: UInt64) -> Data {
+    static func random(seed: UInt64, lyrics: [String]) -> Data {
         var state = seed &* 0x9E37_79B9_7F4A_7C15 | 1
         func next(_ range: ClosedRange<Int>) -> Int {
             state ^= state << 13
@@ -22,8 +63,6 @@ public enum SampleSongs {
         func list(_ count: Int, _ range: ClosedRange<Int>) -> String {
             (0..<count).map { _ in "\(Double(next(range.lowerBound * 10...range.upperBound * 10)) / 10)" }.joined(separator: ",")
         }
-        let lyrics = ["あ", "い", "う", "え", "お", "か", "く", "し", "そ", "ち", "て", "ぬ", "の", "み", "む", "り", "ろ", "R", "R", "+", "+",
-                      "- か", "a き", "i く", "o さ", "e に", "u ら", "a あ", "?ま", "あ_F4", "ん"]
         let lengths = [15, 30, 60, 60, 120, 120, 160, 240, 240, 240, 480, 480, 960, 1337]
         let notes = (0..<30).map { _ -> String in
             var more: [String] = []
@@ -76,6 +115,13 @@ public enum SampleSongs {
     static let vcv = ust(settings: "Tempo=128\nProjectName=vcv", notes: [
         note("- か", 57, 480), note("a き", 59, 240), note("i く", 60, 120), note("u け", 57, 60), note("e こ", 55, 480),
         note("o お", 57, 480, "VBR=50,150,25,20,20,0,0"), note("R", 57, 480), note("- な", 60, 480), note("a に", 59, 480), note("i の", 57, 1920),
+    ])
+
+    /// Kana as written, for voicebanks that join them in their own way, with double consonants and glottal stops.
+    static let kana = ust(settings: "Tempo=112.5\nProjectName=kana", notes: [
+        note("さ", 57, 480), note("か", 59, 240, "Velocity=140"), note("い", 60, 240), note("た", 60, 60), note("+", 59, 480), note("っ", 59, 120),
+        note("て", 57, 360, "Intensity=60"), note("R", 60, 240), note("な", 55, 480), note("あ・", 57, 240), note("し", 59, 480, "Velocity=60"),
+        note("りゃ", 57, 240), note("ma", 57, 240), note("R", 60, 20), note("も", 57, 960),
     ])
 
     /// The later format with Delta and Duration, in UTF-8, where notes need not touch.

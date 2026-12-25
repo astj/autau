@@ -7,6 +7,8 @@ import Foundation
 /// - `oto.ini`: kana at A3 (220 Hz), Shift-JIS, some samples with a `.frq` file
 /// - `F4/oto.ini`: vowels and か to こ at F4, with aliases such as "あ_F4", chosen by `prefix.map` from D4 up
 /// - `VCV/oto.ini`: strings of kana with aliases such as "a か"
+///
+/// `writeCVVC` makes another one, with "か", "a k" and "- s" but no "a か".
 public enum SyntheticVoicebank {
     private struct Vowel {
         var letter: String
@@ -41,16 +43,106 @@ public enum SyntheticVoicebank {
         let map = (24...107).map { tone in "\(name(of: tone))\t\t\(tone >= 62 ? "_F4" : "")\r\n" }.joined()
         try sjis(map).write(to: directory.appendingPathComponent("prefix.map"))
 
-        try writeSingles(to: directory, frequency: 220, suffix: "", rows: rows, writesFrequencyFiles: true)
-        try writeSingles(to: directory.appendingPathComponent("F4"), frequency: 349.2, suffix: "_F4", rows: Array(rows.prefix(2)),
-                         writesFrequencyFiles: false)
+        try sjis(writeSingles(to: directory, frequency: 220, suffix: "", rows: rows, writesFrequencyFiles: true))
+            .write(to: directory.appendingPathComponent("oto.ini"))
+        let high = directory.appendingPathComponent("F4")
+        try sjis(writeSingles(to: high, frequency: 349.2, suffix: "_F4", rows: Array(rows.prefix(2)), writesFrequencyFiles: false))
+            .write(to: high.appendingPathComponent("oto.ini"))
         try writeStrings(to: directory.appendingPathComponent("VCV"), frequency: 220)
+    }
+
+    /// With `pad` as the separator of "a k" and a presamp.ini that says so, or presamp's defaults.
+    public static func writeCVVC(to directory: URL, pad: String? = nil) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try sjis("name=合成テスト音源 CVVC\r\n").write(to: directory.appendingPathComponent("character.txt"))
+        if let pad {
+            try sjis(presampINI(pad: pad)).write(to: directory.appendingPathComponent("presamp.ini"))
+        }
+        let pad = pad ?? " "
+        var oto = try writeSingles(to: directory, frequency: 220, suffix: "", rows: rows, writesFrequencyFiles: false)
+        func add(_ name: String, _ voice: Voice, _ aliases: [String], offset: Double, boundary: Double, length: Double, overlap: Double) throws {
+            try voice.file.data().write(to: directory.appendingPathComponent("\(name).wav"))
+            for alias in aliases {
+                let preutter = boundary * 1000 - offset
+                oto += "\(name).wav=\(alias),\(rounded(offset)),\(rounded(preutter + 15)),\(rounded(-(preutter + length))),\(rounded(preutter)),\(overlap)\r\n"
+            }
+        }
+        for (v, vowel) in vowels.enumerated() {
+            let kana = rows[0].kana
+            var voice = Voice(frequency: 220, seed: UInt64(200 + v))
+            voice.silence(lead)
+            voice.vowel(vowel.formants, seconds: 0.5)
+            try add("_-\(vowel.letter)", voice, ["- \(kana[v])"], offset: 40, boundary: lead, length: 400, overlap: 5)
+            for (w, other) in vowels.enumerated() {
+                voice = Voice(frequency: 220, seed: UInt64(300 + v * 5 + w))
+                voice.silence(lead)
+                voice.vowel(vowel.formants, seconds: 0.4)
+                let boundary = voice.seconds
+                voice.vowel(other.formants, seconds: 0.5)
+                try add("_\(vowel.letter)\(other.letter)", voice, ["\(vowel.letter) \(kana[w])"], offset: boundary * 1000 - 120, boundary: boundary,
+                        length: 400, overlap: 60)
+            }
+            for (c, consonant) in ["k", "s", "t", "n", "m", "r"].enumerated() {
+                voice = Voice(frequency: 220, seed: UInt64(400 + v * 6 + c))
+                voice.silence(lead)
+                voice.vowel(vowel.formants, seconds: 0.4)
+                let boundary = voice.seconds
+                _ = voice.consonant(consonant, into: vowel.formants)
+                _ = voice.consonant(consonant, into: vowel.formants)
+                try add("_\(vowel.letter)\(consonant)", voice, ["\(vowel.letter)\(pad)\(consonant)"] + (consonant == "s" ? ["\(vowel.letter)\(pad)sh"] : []),
+                        offset: boundary * 1000 - 100, boundary: boundary, length: 60, overlap: 50)
+            }
+        }
+        for (c, consonant) in ["s", "n", "m"].enumerated() {
+            var voice = Voice(frequency: 220, seed: UInt64(500 + c))
+            voice.silence(lead)
+            _ = voice.consonant(consonant, into: vowels[0].formants)
+            _ = voice.consonant(consonant, into: vowels[0].formants)
+            try add("_-\(consonant)", voice, ["- \(consonant)"] + (consonant == "s" ? ["- sh"] : []), offset: 30, boundary: lead + 0.01, length: 100, overlap: 5)
+        }
+        try sjis(oto).write(to: directory.appendingPathComponent("oto.ini"))
+    }
+
+    private static func presampINI(pad: String) -> String {
+        """
+        [VERSION]
+        1.7
+        [VOWEL]
+        a=あ=あ,か,さ,た,な,ま,ら,ゃ=100
+        i=い=い,き,し,ち,に,み,り=100
+        u=う=う,く,す,つ,ぬ,む,る=100
+        e=え=え,け,せ,て,ね,め,れ=100
+        o=お=お,こ,そ,と,の,も,ろ=100
+        [CONSONANT]
+        k=か,き,く,け,こ=1
+        s=さ,す,せ,そ=0
+        sh=し=0
+        t=た,ち,つ,て,と=1
+        n=な,に,ぬ,ね,の=0
+        m=ま,み,む,め,も=0
+        r=ら,り,る,れ,ろ=1
+        [PRIORITY]
+        k,t,r,n
+        [REPLACE]
+        ka=か
+        sya=し
+        [ALIAS]
+        VCPAD=\(pad)
+        [NUM]
+        @UNDERBAR@
+        2
+        [MUSTVC]
+        1
+        [CFLAGS]
+        g0
+        """.replacingOccurrences(of: "\n", with: "\r\n")
     }
 
     // MARK: Files
 
+    /// Returns the lines for oto.ini.
     private static func writeSingles(to folder: URL, frequency: Double, suffix: String, rows: [(consonant: String, kana: [String])],
-                                     writesFrequencyFiles: Bool) throws {
+                                     writesFrequencyFiles: Bool) throws -> String {
         var oto = ""
         for (r, row) in rows.enumerated() {
             for (v, kana) in row.kana.enumerated() {
@@ -69,7 +161,7 @@ public enum SyntheticVoicebank {
                 oto += "\(kana).wav=\(suffix.isEmpty ? "" : kana + suffix),\(lead * 1000 - 10),\(preutter + 60.25),\(cutoff),\(preutter),\(row.consonant.isEmpty ? 20 : 12.125)\r\n"
             }
         }
-        try sjis(oto).write(to: folder.appendingPathComponent("oto.ini"))
+        return oto
     }
 
     private static func writeStrings(to folder: URL, frequency: Double) throws {

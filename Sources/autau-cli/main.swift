@@ -7,7 +7,12 @@ func fail(_ message: String, code: Int32 = 1) -> Never {
     exit(code)
 }
 
-let arguments = CommandLine.arguments.dropFirst()
+var arguments = Array(CommandLine.arguments.dropFirst())
+var phonemizer: any Phonemizer = JapanesePhonemizer()
+if let index = arguments.firstIndex(of: "--aliases") {
+    arguments.remove(at: index)
+    phonemizer = LyricPhonemizer()
+}
 switch (arguments.first, arguments.count) {
 case ("render", 4):
     let paths = arguments.dropFirst().map { URL(fileURLWithPath: $0) }
@@ -16,7 +21,7 @@ case ("render", 4):
         let start = clock.now
         let voicebank = try Voicebank(directory: paths[0])
         let score = try UST.load(contentsOf: paths[1])
-        let (audio, problems) = try Renderer(voicebank: voicebank).render(score)
+        let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer).render(score)
         try WaveFile(samples: audio).data().write(to: paths[2])
         for problem in problems {
             FileHandle.standardError.write(Data("note \(problem.noteIndex) (\(score.notes[problem.noteIndex].lyric)): \(problem.kind)\n".utf8))
@@ -29,19 +34,24 @@ case ("render", 4):
 case ("make-test-data", 2):
     let directory = URL(fileURLWithPath: arguments.last!)
     do {
-        try SyntheticVoicebank.write(to: directory.appendingPathComponent("voicebank"))
-        for song in SampleSongs.all {
+        for voicebank in SampleSong.Voicebank.allCases {
+            try voicebank.write(to: directory.appendingPathComponent(voicebank.rawValue))
+        }
+        let songs = SampleSongs.all + SampleSongs.random
+        for song in songs {
             try song.data.write(to: directory.appendingPathComponent(song.name + ".ust"))
         }
-        for seed in 1...8 {
-            try SampleSongs.random(seed: UInt64(seed)).write(to: directory.appendingPathComponent("random\(seed).ust"))
-        }
+        // For tools/reference/run.sh.
+        let list = songs.map { "\($0.name) \($0.voicebank.rawValue) \($0.isJapanese ? "japanese" : "aliases")\n" }.joined()
+        try Data(list.utf8).write(to: directory.appendingPathComponent("songs.txt"))
     } catch {
         fail("\(error)")
     }
 default:
     fail("""
-        usage: autau-cli render <voicebank folder> <file.ust> <output.wav>
-               autau-cli make-test-data <folder>    write a synthetic voicebank and songs
+        usage: autau-cli render [--aliases] <voicebank folder> <file.ust> <output.wav>
+                   --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
+               autau-cli make-test-data <folder>
+                   write synthetic voicebanks and songs
         """, code: 2)
 }

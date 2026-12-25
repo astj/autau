@@ -86,7 +86,7 @@ Logic Pro
 | 合成への引数 | `Classic/ResamplerItem.cs` | |
 | フレーズ合成 | `Render/Worldline.cs` の `PhraseSynthV2` | 以前の C++ から C# に移っているので Swift 化が必要 |
 | 分析・合成 | `cpp/worldline`, WORLD, libpyin | そのまま使う |
-| 音素化 | `OpenUtau.Plugin.Builtin/Japanese*.cs`, `Classic/Presamp.cs` | VCV 116 行、CVVC 298 行、presamp 460 + 731 行 |
+| 音素化 | `OpenUtau.Plugin.Builtin/JapanesePresampPhonemizer.cs`, `Classic/Presamp.cs` | 連続音・CVVC の専用版は本家でも旧版扱いなので使わない |
 
 合成方式は **WORLDLINE-R（1.0）** から始める。R1.1 と R2 は音質面の後継だが、ONNX モデルが必要になる。
 
@@ -99,16 +99,21 @@ Logic Pro
 - **Shift-JIS**: Linux の Foundation で、機種依存文字（①）も含めて読めた。
 - **OpenUtau 本体**: apt の .NET 10 SDK でビルドでき、`OpenUtau.Plugins` 198 件、`Classic` 23 件、`Core.Render` 8 件、`Core` 直下 113 件のテストに失敗なし（外部サーバが必要な 1 件はスキップ）。正解データの生成に使える。
 
-- **OpenUtau との一致**: 下の「M0/M1 の結果」を参照。
+- **OpenUtau との一致**: 下の「M0/M1/M1.5 の結果」を参照。
 
-### M0/M1 の結果
+### M0/M1/M1.5 の結果
 
-機械で作ったテスト用音源（単独音 2 音高 + 連続音）と 12 曲（手書き 4、乱数生成 8）で、OpenUtau 本体と比較した。
+機械で作ったテスト用音源（単独音 2 音高 + 連続音、CVVC、`presamp.ini` 付き CVVC）と 29 曲（手書き 6、乱数生成 23）で、OpenUtau 本体と比較した。
 
-- 音源の読み込み、音符の配置、音素のタイミング、合成への引数は、すべて一致。
-- 波形の差は最大でも 16bit の 1 段階未満（フレーズごとの誤差は -106 dB 以下、または完全一致）。
+- 音源の読み込み、音符の配置、音素の選択とタイミング、合成への引数は、すべて一致。
+- 波形の差は 16bit で 5 段階以下。無声子音の合成は誤差に敏感で、入力を丸め誤差ほど動かすだけで autau 自身の出力も同じくらい変わる。移植の違いではないと判断した。
 - 自前のスプラインと GPL 版の差は、f0・tension の全域で相対誤差 4e-15 以下。
 - AddressSanitizer / ThreadSanitizer で、autau 側のコードに指摘なし。
+
+音素化は OpenUtau の presamp 方式（`JapanesePresampPhonemizer`）を移植した。連続音・CVVC・単独音を 1 つで扱える。OpenUtau と意図的に変えた点:
+
+- UST の音量などの指定を、前後に付く子音（`a k`、`- s`）にも適用する。OpenUtau は音符本体にだけ適用し、子音は既定値のままになる
+- `- s` の長さを決めるとき、直前の音符が「+」で伸びている分も数える
 
 本物の UTAU 音源ではまだ試していない。手元環境に移ってから確認する。
 
@@ -117,6 +122,7 @@ M1 の時点で反映していないもの（最初の 2 つは OpenUtau の WOR
 - UST の `PreUtterance` / `VoiceOverlap` / `Envelope`。oto.ini から計算し直した値を使う
 - フラグ `g` / `B` / `H` と `Modulation`。使うのは `P` と `t` だけ。`g` は後で自前で対応したい
 - wav 以外の音声ファイル
+- 音源の voice color（`強` など）の選択。UST には指定がない
 - ピッチやダイナミクスの曲線（UST にはなく、編集画面を作るときに必要になる）
 
 ## 5. 分かっている落とし穴
@@ -165,7 +171,7 @@ M1 の時点で反映していないもの（最初の 2 つは OpenUtau の WOR
 |---|---|---|
 | M0（済） | パッケージの土台、エンジン組み込み（GPL 除去・乱数修正）、正解データ生成ツール | Linux |
 | M1（済） | CLI で UST → wav。歌詞をそのまま音素として使い、OpenUtau と比較 | Linux |
-| M1.5 | 音素化（単独音 → 連続音の変換、CVVC、presamp）を順に追加 | Linux |
+| M1.5（済） | 音素化（単独音 → 連続音の変換、CVVC、presamp）を追加 | Linux |
 | S1 | 6 章の実機確認用 AU。M0 以降いつでもよく、早いほどよい | **Mac** |
 | M2 | フレーズの差分合成、キャッシュ、再生位置に追従するプレイヤー（ホストを模擬してテスト） | Linux |
 | M3 | AU に組み込み、Logic で再生・保存・バウンス | **Mac** |

@@ -18,6 +18,7 @@ public struct Voicebank: Sendable {
     /// Lines and files that could not be used, for showing to the user.
     public private(set) var problems: [String] = []
 
+    private(set) var presamp = Presamp.standard
     private var otoByAlias: [String: Oto] = [:]
 
     public init(directory: URL) throws {
@@ -70,6 +71,12 @@ public struct Voicebank: Sendable {
             let lengths = ($0.element.affixLength, $1.element.affixLength)
             return lengths.0 != lengths.1 ? lengths.0 > lengths.1 : $0.offset < $1.offset
         }.map(\.element)
+
+        if let file = entries.file(named: "presamp.ini") {
+            // Newer ones are in UTF-8, whatever the rest of the voicebank uses.
+            let data = try Data(contentsOf: file)
+            presamp = Presamp(TextDecoding.decode(data, as: String(data: data, encoding: .utf8) == nil ? encoding : .utf8))
+        }
 
         readOtos(in: directory, listing: entries, encoding: encoding, useFilenameAsAlias: config.useFilenameAsAlias ?? false)
         for oto in otos where otoByAlias[oto.alias] == nil {
@@ -189,7 +196,10 @@ public struct Voicebank: Sendable {
                 }
             }
             for var oto in found {
-                oto.phonetic = subbanks.lazy.compactMap { $0.phonetic(of: oto.alias) }.first ?? oto.alias
+                if let (subbank, phonetic) = subbanks.lazy.compactMap({ s in s.phonetic(of: oto.alias).map { (s, $0) } }).first {
+                    oto.phonetic = phonetic
+                    oto.colors = Set(subbanks.filter { $0.prefix == subbank.prefix && $0.suffix == subbank.suffix }.map(\.color))
+                }
                 otos.append(oto)
             }
         }

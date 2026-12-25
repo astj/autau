@@ -8,7 +8,7 @@ import pathlib
 import sys
 
 target = pathlib.Path(__file__).resolve().parents[2] / "Tests/AutauCoreTests/Reference"
-for song in ["plain", "expressive", "vcv", "version2"]:
+for song in ["plain", "expressive", "vcv", "version2", "kana-vcv", "kana-cvvc"]:
     dump = json.loads((pathlib.Path(sys.argv[1]) / "ref" / song / "dump.json").read_text(encoding="utf-8"))
     if song != "plain":  # The voicebank is the same in all.
         dump["otos"] = []
