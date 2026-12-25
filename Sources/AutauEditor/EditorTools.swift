@@ -7,6 +7,7 @@ struct EditorTools: View {
     @ObservedObject var model: EditorModel
     /// Whether keys are for typing elsewhere.
     var isTyping: Bool
+    @State private var isShowingVoice = false
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -26,6 +27,8 @@ struct EditorTools: View {
                 Divider().frame(height: 20)
                 button("歌詞", "character.cursor.ibeam") { model.beginLyric(at: model.selection.first!) }
                     .disabled(model.selection.isEmpty)
+                button("声とビブラート", "waveform.path") { isShowingVoice = true }
+                    .popover(isPresented: $isShowingVoice) { VoiceView(model: model) }
                 button("すべて選択", "checkmark.rectangle.stack") { model.selectAll() }
                     .keyboardShortcut(shortcut("a"))
                     .disabled(model.document.score.notes.isEmpty)
