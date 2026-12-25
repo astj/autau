@@ -56,22 +56,23 @@ struct ScoreEditingTests {
 
     @Test func syllables() {
         #expect(Score.syllables(of: "きゃべつっティーか\u{3099}") == ["きゃ", "べ", "つ", "っ", "ティ", "+", "が"])
-        #expect(Score.syllables(of: " a か  ka+ ー ") == ["a", "か", "ka+", "ー"])
-        #expect(Score.syllables(of: "らla ら") == ["らla", "ら"])
-        #expect(Score.syllables(of: "らlaら") == ["ら", "la", "ら"])
+        #expect(Score.syllables(of: "かえるの、うた！ 「きゃ」・\nよ～") == ["か", "え", "る", "の", "う", "た", "きゃ", "・", "よ", "+"])
+        #expect(Score.syllables(of: " ka e+ ー らlaら") == ["ka", "e+", "+", "ら", "la", "ら"])
         #expect(Score.syllables(of: "ゃあ") == ["ゃ", "あ"])
-        #expect(Score.syllables(of: " \n") == [])
+        #expect(Score.syllables(of: " \n。") == [])
     }
 
-    @Test func lyricsSkipNotesThatContinue() {
-        var score = score([(0, 60, "あ"), (100, 62, "+"), (200, 64, "う"), (300, 64, "え")])
-        #expect(score.setLyrics("かえ") == 2)
-        #expect(score.notes.map(\.lyric) == ["か", "+", "え", "え"])
-        #expect(score.setLyrics("らーり") == 3)
-        #expect(score.notes.map(\.lyric) == ["ら", "+", "り", "え"])
-        #expect(score.setLyrics("まみむ", from: 2) == 2)
-        #expect(score.notes.map(\.lyric) == ["ら", "+", "ま", "み"])
+    @Test func lyricsCanBeCorrected() {
+        var score = score(three)
+        #expect(score.setLyrics("ーかーえる") == 3)
+        #expect(score.notes.map(\.lyric) == ["+", "か", "+"])
+        #expect(score.setLyrics("かえる") == 3)
+        #expect(score.notes.map(\.lyric) == ["か", "え", "る"])
+        #expect(score.setLyrics("まみむ", from: 2) == 1)
+        #expect(score.notes.map(\.lyric) == ["か", "え", "ま"])
+        #expect(score.setLyrics("ん", from: 3) == 0)
         #expect(score.setLyrics("ん", from: 4) == 0)
+        #expect(score.setLyrics("") == 0)
     }
 }
 
@@ -109,6 +110,27 @@ struct MIDITests {
         #expect(scores.map { $0.notes.map(\.tone) } == [[60], [40]])
         #expect(scores[0].notes[0].duration == 480)
         #expect(scores[0].tempos == [.init(position: 0, bpm: 120)])
+    }
+
+    private func melody(_ track: [UInt8]) throws -> [Note] {
+        try MIDIFile.parse(Data(Self.chunk("MThd", [0, 0, 0, 1, 0x01, 0xE0]) + Self.chunk("MTrk", track)))[0].notes
+    }
+
+    @Test func syllablesGoOnAcrossGaps() throws {
+        let notes = try melody([0, 0xFF, 0x05, 1, 0x2D, 0, 0x90, 60, 1, 100, 60, 0, 20, 0xFF, 0x05, 1, 0x2D, 0, 0x90, 62, 1, 100, 62, 0])
+        #expect(notes.map(\.lyric) == ["あ", "+"], "the first one has nothing to continue")
+        #expect(notes.map(\.duration) == [120, 100])
+    }
+
+    @Test func chordsKeepTheirLyric() throws {
+        let notes = try melody([0, 0x90, 40, 1, 4, 0xFF, 0x05, 1, 0x61, 0, 0x90, 60, 1, 100, 60, 0, 0, 40, 0])
+        #expect(notes.map(\.lyric) == ["a"])
+        #expect(notes.map(\.tone) == [60])
+    }
+
+    @Test func notesEndWithTheTrack() throws {
+        #expect(try melody([0, 0x90, 60, 1, 100, 0xFF, 0x2F, 0]).map(\.duration) == [100])
+        #expect(try melody([0, 0x90, 60, 1]).map(\.duration) == [10])
     }
 
     @Test func refusesOtherFiles() {

@@ -15,7 +15,7 @@ typedef struct aau_unit aau_unit;
 
 /// None of these are called on the audio thread, but for `wait_until_finished` while the host renders offline.
 typedef struct {
-  /// The unit is for `aau_state_changed`, and outlives the core.
+  /// The unit is for `aau_state_changed`; retain it to use it after this.
   void *(*create)(aau_unit *unit);
   void (*destroy)(void *core);
   /// Valid as long as the core.
@@ -38,8 +38,11 @@ enum { kAutauProperty_Core = 64000 };
 /// `AudioComponentPlugInInterface *`, or NULL. `functions` must stay valid.
 void *aau_create(const void *description, const aau_core_functions *functions);
 
-/// Tells the host that there is something new to save. Not on the audio thread.
+/// Tells the host that there is something new to save. Not on the audio thread. Does nothing when the unit is closed.
 void aau_state_changed(aau_unit *unit);
+/// Keep the memory of a unit, though not its workings, after the host closed it.
+void aau_retain(aau_unit *unit);
+void aau_release(aau_unit *unit);
 
 #ifdef __cplusplus
 }

@@ -168,19 +168,19 @@ struct PluginTests {
         #expect(instrument.document.score == Sample.score)
     }
 
-    /// The host closes the plugin while its window tells of a change.
-    @Test func closingWaitsForTheWindow() async {
-        let calls = Counter()
-        let instrument = Instrument {
-            Thread.sleep(forTimeInterval: 0.05)
-            calls.increase()
+    /// The host closes plugins while their windows tell of changes. Mostly for the sanitizers.
+    @Test func closingDuringChanges() async {
+        for _ in 0..<50 {
+            var host: Host? = Host()
+            let instrument = host!.instrument
+            let changes = Task.detached {
+                for beat in 1...20 { instrument.setStartBeat(Double(beat)) }
+            }
+            while instrument.document.startBeat == 0 { await Task.yield() }
+            host = nil
+            await changes.value
+            #expect(instrument.document.startBeat == 20)
         }
-        let change = Task.detached { instrument.setStartBeat(1) }
-        while instrument.document.startBeat != 1 { await Task.yield() }
-        instrument.detach()
-        let count = calls.count
-        await change.value
-        #expect(calls.count == count)
     }
 
     @Test func damagedSongsCanBeSaved() throws {

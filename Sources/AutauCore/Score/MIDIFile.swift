@@ -57,20 +57,32 @@ public enum MIDIFile {
 
     private static func melody(of played: [PlayedNote], lyrics: [Int: String]) -> [Note] {
         var notes: [Note] = []
+        var hasLyric = false
         for note in played.sorted(by: { ($0.start, $1.tone) < ($1.start, $0.tone) }) {
-            if let last = notes.last {
+            var lyric = lyrics[note.start]
+            if var last = notes.popLast() {
                 // Chords are rarely played at exactly the same time.
                 if note.start - last.position < NoteLayout.minimumDuration {
                     if note.tone > last.tone {
-                        notes[notes.count - 1].tone = note.tone
-                        notes[notes.count - 1].duration = max(NoteLayout.minimumDuration, note.end - last.position)
+                        last.tone = note.tone
+                        last.duration = max(NoteLayout.minimumDuration, note.end - last.position)
                     }
+                    if !hasLyric, let lyric {
+                        last.lyric = lyric
+                        hasLyric = true
+                    }
+                    notes.append(last)
                     continue
                 }
-                notes[notes.count - 1].duration = min(last.duration, note.start - last.position)
+                // A syllable goes on without a gap, however short its notes were played.
+                last.duration = lyric == "+" ? note.start - last.position : min(last.duration, note.start - last.position)
+                notes.append(last)
+            } else if lyric == "+" {
+                lyric = nil
             }
+            hasLyric = lyric != nil
             notes.append(Note(position: note.start, duration: max(NoteLayout.minimumDuration, note.end - note.start), tone: note.tone,
-                              lyric: lyrics[note.start] ?? defaultLyric))
+                              lyric: lyric ?? defaultLyric))
         }
         return notes
     }
@@ -133,11 +145,15 @@ public enum MIDIFile {
                     throw MIDIFileError.truncated
                 }
             }
+            // Recordings that were cut off lack the ends of their last notes.
+            for (key, starts) in sounding {
+                notes += starts.map { PlayedNote(channel: key >> 8, tone: key & 0xFF, start: $0, end: position) }
+            }
         }
 
         private static func text(_ bytes: ArraySlice<UInt8>) -> String {
             // The format does not say which encoding.
-            String(validating: bytes, as: UTF8.self) ?? TextDecoding.decode(Data(bytes), as: .shiftJIS)
+            String(bytes: bytes, encoding: .utf8) ?? TextDecoding.decode(Data(bytes), as: .shiftJIS)
         }
     }
 

@@ -40,6 +40,7 @@ typedef struct {
 struct aau_unit {
   /// Must be first: the host only knows this part.
   AudioComponentPlugInInterface interface;
+  atomic_int references;
   AudioComponentDescription description;
   AudioComponentInstance instance;
   const aau_core_functions *functions;
@@ -496,16 +497,26 @@ static OSStatus open_unit(void *self, AudioComponentInstance instance) {
 
 static OSStatus close_unit(void *self) {
   aau_unit *unit = self;
+  pthread_mutex_lock(&unit->mutex);
+  unit->listener_count = 0;
+  pthread_mutex_unlock(&unit->mutex);
   if (unit->core) unit->functions->destroy(unit->core);
   uninitialize(unit);
   free_retired(unit);
   free(atomic_load(&unit->notifications));
   free(atomic_load(&unit->host));
-  free(unit->listeners);
   CFRelease(unit->preset.presetName);
+  aau_release(unit);
+  return noErr;
+}
+
+void aau_retain(aau_unit *unit) { atomic_fetch_add(&unit->references, 1); }
+
+void aau_release(aau_unit *unit) {
+  if (atomic_fetch_sub(&unit->references, 1) != 1) return;
+  free(unit->listeners);
   pthread_mutex_destroy(&unit->mutex);
   free(unit);
-  return noErr;
 }
 
 void aau_state_changed(aau_unit *unit) {
@@ -698,6 +709,7 @@ void *aau_create(const void *description, const aau_core_functions *functions) {
   unit->interface.Open = open_unit;
   unit->interface.Close = close_unit;
   unit->interface.Lookup = lookup;
+  atomic_init(&unit->references, 1);
   unit->description = *(const AudioComponentDescription *)description;
   unit->functions = functions;
   unit->format = make_format(44100, 2);

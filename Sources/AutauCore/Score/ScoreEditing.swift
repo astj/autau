@@ -45,43 +45,36 @@ extension Score {
         notes[index].duration = max(NoteLayout.minimumDuration, duration)
     }
 
-    /// Gives the notes from `index` on a syllable of `text` each, until either runs out. Notes that continue the one
-    /// before keep doing so. Returns how many syllables found a note.
+    /// Gives the notes from `index` on a syllable of `text` each, until either runs out. Returns how many got one.
     @discardableResult
     public mutating func setLyrics(_ text: String, from index: Int = 0) -> Int {
-        var index = index
-        var count = 0
-        for syllable in Self.syllables(of: text) {
-            while index < notes.count, notes[index].continuesPrevious, !syllable.hasPrefix("+") {
-                index += 1
-            }
-            guard index < notes.count else { break }
-            notes[index].lyric = syllable
-            index += 1
-            count += 1
+        let syllables = Self.syllables(of: text)
+        for (note, syllable) in zip(notes.indices.dropFirst(index), syllables) {
+            notes[note].lyric = syllable
         }
-        return count
+        return max(0, min(notes.count - index, syllables.count))
     }
 
-    /// Splits lyrics as people type them: at spaces if there are any, else kana by kana, where "ー" continues the note.
+    /// Splits lyrics as people write them: kana by kana, without punctuation, where "ー" continues the note before.
+    /// Latin letters stay together up to a space.
     static func syllables(of text: String) -> [String] {
-        let words = text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard words.count == 1 else { return words }
         var syllables: [String] = []
-        var wasLatin = false
-        for character in words[0] {
-            let isLatin = character.isASCII
-            if isLatin && wasLatin || !syllables.isEmpty && !wasLatin && "ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ".contains(character) {
-                syllables[syllables.count - 1].append(character)
-            } else {
-                syllables.append("ー〜～".contains(character) ? "+" : String(character))
+        for word in text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace) {
+            var previous: Character?
+            for character in word {
+                if "ー〜～".contains(character) {
+                    syllables.append("+")
+                } else if character.isPunctuation || character.isSymbol, !"+-'・".contains(character) {
+                    previous = nil
+                    continue
+                } else if let previous, character.isASCII ? previous.isASCII : !previous.isASCII && "ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ".contains(character) {
+                    syllables[syllables.count - 1].append(character)
+                } else {
+                    syllables.append(String(character))
+                }
+                previous = character
             }
-            wasLatin = isLatin
         }
         return syllables
     }
-}
-
-extension Note {
-    public var continuesPrevious: Bool { lyric.hasPrefix("+") }
 }

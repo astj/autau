@@ -12,13 +12,11 @@ nonisolated(unsafe) private let coreFunctions: UnsafePointer<aau_core_functions>
     let functions = UnsafeMutablePointer<aau_core_functions>.allocate(capacity: 1)
     functions.initialize(to: aau_core_functions(
         create: { unit in
-            nonisolated(unsafe) let unit = unit
-            return Unmanaged.passRetained(Instrument { aau_state_changed(unit) }).toOpaque()
+            // A window may keep the instrument when the host is done with the unit.
+            let unit = UnitReference(unit!)
+            return Unmanaged.passRetained(Instrument { aau_state_changed(unit.pointer) }).toOpaque()
         },
-        destroy: {
-            let instrument = Unmanaged<Instrument>.fromOpaque($0!).takeRetainedValue()
-            instrument.detach()
-        },
+        destroy: { Unmanaged<Instrument>.fromOpaque($0!).release() },
         kernel: { instrument($0).session.kernel.pointer },
         set_sample_rate: { instrument($0).session.setSampleRate(Int($1.rounded())) },
         wait_until_finished: { instrument($0).waitUntilFinished() },
@@ -48,6 +46,17 @@ nonisolated(unsafe) private let coreFunctions: UnsafePointer<aau_core_functions>
     ))
     return UnsafePointer(functions)
 }()
+
+private final class UnitReference: @unchecked Sendable {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+        aau_retain(pointer)
+    }
+
+    deinit { aau_release(pointer) }
+}
 
 private func instrument(_ core: UnsafeMutableRawPointer?) -> Instrument {
     Unmanaged<Instrument>.fromOpaque(core!).takeUnretainedValue()
