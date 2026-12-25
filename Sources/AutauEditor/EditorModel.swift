@@ -330,7 +330,6 @@ public final class EditorModel: ObservableObject {
         #endif
     }
 }
-#endif
 
 private extension SongFile.Omission {
     /// As OpenUtau has them.
@@ -342,3 +341,4 @@ private extension SongFile.Omission {
         }
     }
 }
+#endif
