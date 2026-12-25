@@ -1,24 +1,11 @@
 import AutauEditor
 import SwiftUI
 import UniformTypeIdentifiers
-#if PROBE
-import COnnxProbe
-#endif
 
 @main
 struct AutauApp: App {
     @StateObject private var workspace = Workspace()
     @Environment(\.scenePhase) private var phase
-
-    #if PROBE
-    init() {
-        guard CommandLine.arguments.contains("-probe") else { return }
-        // On the kind of thread that renders phrases, once the app is up.
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 10) {
-            exit(onnx_probe(Bundle.main.path(forResource: "model", ofType: "onnx") ?? ""))
-        }
-    }
-    #endif
 
     var body: some Scene {
         WindowGroup {

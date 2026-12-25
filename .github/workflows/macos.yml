@@ -1,4 +1,4 @@
-# Throwaway: see tools/probe-ipad.sh. Only on this branch.
+# Builds and tests on macOS, and has Apple's auval check the Audio Unit. Only runs when started by hand.
 name: macOS
 
 on:
@@ -8,22 +8,33 @@ permissions:
   contents: read
 
 jobs:
-  probe:
+  test:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - run: swift --version
-      - run: tools/probe-ipad.sh simulator
+      # Each step runs even when one before it failed, to learn as much as possible from one run.
+      - run: swift build --build-tests -c release -Xswiftc -enable-testing
       - if: ${{ !cancelled() }}
-        run: tools/probe-ipad.sh device
+        run: swift test --skip-build -c release -Xswiftc -enable-testing
       - if: ${{ !cancelled() }}
-        run: tools/probe-ipad.sh target
+        run: tools/build-component.sh --install
+      - if: ${{ !cancelled() }}
+        run: |
+          file .build/autau.component/Contents/MacOS/autau
+          otool -L .build/autau.component/Contents/MacOS/autau
+          nm -gU .build/autau.component/Contents/MacOS/autau | grep AutauFactory
+          codesign --verify --verbose=2 .build/autau.component
+      - if: ${{ !cancelled() }}
+        run: auval -v aumu utau Astj
+      # auval passes a view it cannot load.
+      - if: ${{ !cancelled() }}
+        run: swift tools/check-view.swift
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: probe
-          path: app/.build/probe.png
-          include-hidden-files: true
+          name: check-view
+          path: .build/view.png
