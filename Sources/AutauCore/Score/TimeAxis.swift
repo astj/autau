@@ -28,6 +28,8 @@ public struct TimeAxis: Sendable {
 
     private let segments: [Segment]
 
+    private static let bpmRange = 1.0...10_000
+
     /// Changes at the same tick override each other in order; a tempo that is not positive repeats the one before it.
     public init(tempos: [TempoChange]) {
         var segments = [Segment(tickPos: 0, bpm: 0)]
@@ -46,6 +48,7 @@ public struct TimeAxis: Sendable {
             if !(segments[i].bpm.isFinite && segments[i].bpm > 0) {
                 segments[i].bpm = i == 0 ? 120 : segments[i - 1].bpm
             }
+            segments[i].bpm = segments[i].bpm.clamped(to: Self.bpmRange)
             let ticksPerQuarter = Double(Self.ticksPerQuarter)
             segments[i].msPerTick = 60 * 1000 / (segments[i].bpm * ticksPerQuarter)
             segments[i].ticksPerMs = segments[i].bpm * ticksPerQuarter / (60 * 1000)

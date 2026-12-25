@@ -15,9 +15,18 @@ typedef struct {
   void *context;
 } render_notification;
 
-/// Never changes once the audio thread can see it.
-typedef struct notification_list {
-  struct notification_list *next_retired;
+/// Something the audio thread reads. Never changes once it can be seen; a new one takes its place.
+typedef struct shared {
+  struct shared *next_retired;
+} shared;
+
+typedef struct {
+  shared shared;
+  HostCallbackInfo info;
+} host_callbacks;
+
+typedef struct {
+  shared shared;
   UInt32 count;
   render_notification items[];
 } notification_list;
@@ -49,13 +58,14 @@ struct aau_unit {
   float *buffers[kMaxChannels];
   atomic_bool is_initialized;
   atomic_bool is_offline;
-  HostCallbackInfo host;
   _Atomic OSStatus last_error;
 
+  // Either may be NULL.
+  _Atomic(host_callbacks *) host;
   _Atomic(notification_list *) notifications;
-  /// How many threads may be using a list of notifications.
-  atomic_int notification_readers;
-  notification_list *retired_notifications;
+  /// How many threads are rendering, and may use what is shared.
+  atomic_int readers;
+  shared *retired;
 };
 
 // MARK: Helpers
@@ -124,6 +134,25 @@ static bool has_number(CFDictionaryRef dictionary, const char *key, SInt32 expec
   CFNumberRef number = get_value(dictionary, key, CFNumberGetTypeID());
   SInt32 value;
   return number && CFNumberGetValue(number, kCFNumberSInt32Type, &value) && value == expected;
+}
+
+static void free_retired(aau_unit *unit) {
+  // Whoever starts to render from here on finds what is current, so the rest is free if nobody renders now.
+  if (atomic_load(&unit->readers) != 0) return;
+  while (unit->retired) {
+    shared *next = unit->retired->next_retired;
+    free(unit->retired);
+    unit->retired = next;
+  }
+}
+
+/// Frees `old`, which must not be current any more, once it is not used.
+static void retire(aau_unit *unit, shared *old) {
+  if (old) {
+    old->next_retired = unit->retired;
+    unit->retired = old;
+  }
+  free_retired(unit);
 }
 
 // MARK: State
@@ -264,7 +293,12 @@ static OSStatus get_property(aau_unit *unit, AudioUnitPropertyID property, Audio
     case kAudioUnitProperty_MaximumFramesPerSlice: *(UInt32 *)data = unit->max_frames; break;
     case kAudioUnitProperty_OfflineRender: *(UInt32 *)data = atomic_load(&unit->is_offline); break;
     case kAudioUnitProperty_LastRenderError: *(OSStatus *)data = atomic_exchange(&unit->last_error, noErr); break;
-    case kAudioUnitProperty_HostCallbacks: memcpy(data, &unit->host, size); break;
+    case kAudioUnitProperty_HostCallbacks: {
+      const host_callbacks *host = atomic_load(&unit->host);
+      if (host) memcpy(data, &host->info, size);
+      else memset(data, 0, size);
+      break;
+    }
     case kAudioUnitProperty_PresentPreset:
       CFRetain(unit->preset.presetName);
       memcpy(data, &unit->preset, size);
@@ -296,9 +330,11 @@ static OSStatus set_property(aau_unit *unit, AudioUnitPropertyID property, Audio
   if (error) return error;
   if (property == kAudioUnitProperty_HostCallbacks) {
     // Older hosts know fewer of them; without data they are taken away.
-    HostCallbackInfo host = {0};
-    if (data) memcpy(&host, data, size < sizeof host ? size : sizeof host);
-    unit->host = host;
+    host_callbacks *host = calloc(1, sizeof *host);
+    if (!host) return kAudio_MemFullError;
+    if (data) memcpy(&host->info, data, size < sizeof host->info ? size : sizeof host->info);
+    host_callbacks *old = atomic_exchange(&unit->host, host);
+    retire(unit, old ? &old->shared : NULL);
     notify(unit, property, scope, element);
     return noErr;
   }
@@ -336,8 +372,10 @@ static OSStatus set_property(aau_unit *unit, AudioUnitPropertyID property, Audio
 // MARK: Rendering
 
 static ark_transport get_transport(const aau_unit *unit) {
-  const HostCallbackInfo *host = &unit->host;
   ark_transport transport = {.is_offline = atomic_load_explicit(&unit->is_offline, memory_order_relaxed)};
+  const host_callbacks *callbacks = atomic_load(&unit->host);
+  if (!callbacks) return transport;
+  const HostCallbackInfo *host = &callbacks->info;
   Boolean is_playing = false, is_recording, has_changed, is_cycling;
   Float64 sample, start, end, beat = 0, tempo = 0;
   if (host->transportStateProc2) {
@@ -383,7 +421,7 @@ static OSStatus render(aau_unit *unit, AudioUnitRenderActionFlags *flags, const 
                        AudioBufferList *data) {
   if (!time || !data) return kAudio_ParamError;
   const AudioUnitRenderActionFlags own_flags = flags ? *flags : 0;
-  atomic_fetch_add(&unit->notification_readers, 1);
+  atomic_fetch_add(&unit->readers, 1);
   const notification_list *list = atomic_load(&unit->notifications);
   for (UInt32 i = 0; list && i < list->count; i++) {
     AudioUnitRenderActionFlags notified = own_flags | kAudioUnitRenderAction_PreRender;
@@ -396,18 +434,8 @@ static OSStatus render(aau_unit *unit, AudioUnitRenderActionFlags *flags, const 
         own_flags | kAudioUnitRenderAction_PostRender | (error ? kAudioUnitRenderAction_PostRenderError : 0);
     list->items[i].callback(list->items[i].context, &notified, time, bus, frames, data);
   }
-  atomic_fetch_sub(&unit->notification_readers, 1);
+  atomic_fetch_sub(&unit->readers, 1);
   return error;
-}
-
-static void free_retired_notifications(aau_unit *unit) {
-  // Whoever starts reading from here on finds the current list, so the retired ones are free if nobody reads now.
-  if (atomic_load(&unit->notification_readers) != 0) return;
-  while (unit->retired_notifications) {
-    notification_list *next = unit->retired_notifications->next_retired;
-    free(unit->retired_notifications);
-    unit->retired_notifications = next;
-  }
 }
 
 /// Adds a notification, or removes it.
@@ -416,7 +444,7 @@ static OSStatus change_notifications(aau_unit *unit, AURenderCallback callback, 
   const UInt32 old_count = old ? old->count : 0;
   notification_list *list = malloc(sizeof *list + (old_count + 1) * sizeof *list->items);
   if (!list) return kAudio_MemFullError;
-  list->next_retired = NULL;
+  list->shared.next_retired = NULL;
   list->count = 0;
   for (UInt32 i = 0; i < old_count; i++) {
     const render_notification item = old->items[i];
@@ -424,11 +452,7 @@ static OSStatus change_notifications(aau_unit *unit, AURenderCallback callback, 
   }
   if (adds) list->items[list->count++] = (render_notification){callback, context};
   atomic_store(&unit->notifications, list);
-  if (old) {
-    old->next_retired = unit->retired_notifications;
-    unit->retired_notifications = old;
-  }
-  free_retired_notifications(unit);
+  retire(unit, old ? &old->shared : NULL);
   return noErr;
 }
 
@@ -474,8 +498,9 @@ static OSStatus close_unit(void *self) {
   aau_unit *unit = self;
   if (unit->core) unit->functions->destroy(unit->core);
   uninitialize(unit);
-  free_retired_notifications(unit);
+  free_retired(unit);
   free(atomic_load(&unit->notifications));
+  free(atomic_load(&unit->host));
   free(unit->listeners);
   CFRelease(unit->preset.presetName);
   pthread_mutex_destroy(&unit->mutex);

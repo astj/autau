@@ -230,10 +230,12 @@ public struct Voicebank: Sendable {
               let preutter = numbers[3], let overlap = numbers[4] else { return nil }
         let file = folder.appendingPathComponent(wav.trimmed)
         let alias = fields[0].nonEmpty ?? file.deletingPathExtension().lastPathComponent
+        // Notes grow by these, so a missing comma must not make one last for days.
+        let longest = 60_000.0
         return Oto(alias: alias, phonetic: alias, file: file,
-                   offset: max(0, offset.roundedToThousandth), consonant: max(0, consonant.roundedToThousandth),
-                   cutoff: cutoff.roundedToThousandth, preutter: max(0, preutter.roundedToThousandth),
-                   overlap: overlap.roundedToThousandth)
+                   offset: max(0, offset.roundedToThousandth), consonant: consonant.roundedToThousandth.clamped(to: 0...longest),
+                   cutoff: cutoff.roundedToThousandth, preutter: preutter.roundedToThousandth.clamped(to: 0...longest),
+                   overlap: overlap.roundedToThousandth.clamped(to: -longest...longest))
     }
 }
 

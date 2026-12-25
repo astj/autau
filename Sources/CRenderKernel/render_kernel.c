@@ -150,7 +150,6 @@ static void end_fade(ark_kernel *kernel) {
 
 /// Fades from what sounds now to what will be set after this call.
 static void begin_fade(ark_kernel *kernel, double sample_rate) {
-  end_fade(kernel);
   if (kernel->was_playing) {
     kernel->fading.snapshot = kernel->current;
     kernel->fading.position = kernel->position;
@@ -159,72 +158,85 @@ static void begin_fade(ark_kernel *kernel, double sample_rate) {
   kernel->fade_done = 0;
 }
 
-void ark_process(ark_kernel *kernel, const ark_transport *transport, float *output, int32_t frames) {
-  memset(output, 0, sizeof(float) * (size_t)frames);
-
-  // During a fade a new snapshot waits, so that two songs at most sound at a time.
-  if (transport->is_offline) end_fade(kernel);
-  ark_snapshot *replaced = NULL;
-  bool is_new = false;
-  if (kernel->fade_length == 0) {
-    ark_snapshot *pending = atomic_exchange_explicit(&kernel->pending, NULL, memory_order_acq_rel);
-    if (pending) {
-      replaced = kernel->current;
-      is_new = true;
-      if (kernel->was_playing && !transport->is_offline) begin_fade(kernel, pending->sample_rate);
-      if (kernel->fading.snapshot != replaced) retire(kernel, replaced);
-      if (replaced && replaced->sample_rate != pending->sample_rate) {
-        // The position counts other samples now.
-        kernel->position = llround((double)kernel->position * pending->sample_rate / replaced->sample_rate);
-      }
-      kernel->current = pending;
-    }
-  }
-  const ark_snapshot *song = kernel->current;
-  if (!song) {
-    kernel->was_playing = false;
-    atomic_store_explicit(&kernel->is_playing, false, memory_order_relaxed);
-    return;
-  }
-
+/// Where the host is in a song, in samples.
+static double target_position(const ark_snapshot *song, const ark_transport *transport, const ark_tempo **tempo) {
   const double tick = (transport->beat - song->start_beat) * kTicksPerBeat;
-  const ark_tempo *tempo = tempo_at(song, tick);
-  const double target = (tempo->seconds + (tick - tempo->tick) * tempo->seconds_per_tick) * song->sample_rate;
+  *tempo = tempo_at(song, tick);
+  return ((*tempo)->seconds + (tick - (*tempo)->tick) * (*tempo)->seconds_per_tick) * song->sample_rate;
+}
+
+/// Follows the host, `offset` samples into the block. Only between fades, so that each one ends before the next begins,
+/// and two songs at most sound at a time. What happens during a fade waits for its end, 5 ms at most.
+static void follow(ark_kernel *kernel, const ark_transport *transport, int32_t offset) {
+  bool needs_fade = false;
+  const ark_snapshot *old = kernel->current;
+  const int64_t old_position = kernel->position;
+  ark_snapshot *pending = atomic_exchange_explicit(&kernel->pending, NULL, memory_order_acq_rel);
+  const ark_snapshot *song = pending ? pending : old;
+  if (!song) return;
+  int64_t position = old_position;
+  if (pending) {
+    needs_fade = kernel->was_playing;
+    // The position may count other samples now.
+    if (old) position = llround((double)position * song->sample_rate / old->sample_rate);
+  }
+
+  const ark_tempo *tempo;
+  const double target = target_position(song, transport, &tempo) + offset;
   const bool is_playing = transport->is_playing && isfinite(target) && fabs(target) < 1e15;
   if (is_playing) {
-    if (!kernel->was_playing || fabs(target - (double)kernel->position) > kJumpSeconds * song->sample_rate) {
-      if (!(is_new && kernel->fade_length > 0) && !transport->is_offline) begin_fade(kernel, song->sample_rate);
-      kernel->position = llround(target);
+    if (!kernel->was_playing || fabs(target - (double)position) > kJumpSeconds * song->sample_rate) {
+      needs_fade = true;
+      position = llround(target);
     }
-  } else if (kernel->was_playing && !transport->is_offline && !(is_new && kernel->fade_length > 0)) {
-    begin_fade(kernel, song->sample_rate);
+  } else if (kernel->was_playing) {
+    needs_fade = true;
   }
 
-  const ark_snapshot *sounding = is_playing ? song : NULL;
-  int32_t faded = 0;
-  if (kernel->fade_length > 0) {
-    const int32_t left = kernel->fade_length - kernel->fade_done;
-    faded = left < frames ? left : frames;
-    const float step = 1.0f / (float)kernel->fade_length;
-    const float gain = step * (float)kernel->fade_done;
-    mix(sounding, kernel->position, output, faded, gain, step);
-    mix(kernel->fading.snapshot, kernel->fading.position, output, faded, 1 - gain, -step);
-    kernel->fading.position += faded;
-    kernel->fade_done += faded;
-    if (kernel->fade_done >= kernel->fade_length) end_fade(kernel);
+  if (needs_fade && !transport->is_offline) begin_fade(kernel, song->sample_rate);
+  if (pending) {
+    if (kernel->fading.snapshot != old) retire(kernel, kernel->current);
+    kernel->current = pending;
   }
-  mix(sounding, kernel->position + faded, output + faded, frames - faded, 1, 0);
+  kernel->position = position;
+  kernel->was_playing = is_playing;
 
   if (is_playing) {
-    kernel->position += frames;
     const double song_tempo = 60 / (tempo->seconds_per_tick * kTicksPerBeat);
-    atomic_store_explicit(&kernel->seconds, (double)kernel->position / song->sample_rate, memory_order_relaxed);
-    atomic_store_explicit(&kernel->is_tempo_wrong, transport->tempo > 0 && fabs(transport->tempo - song_tempo) > 0.005 * song_tempo,
-                          memory_order_relaxed);
+    // Without a song there is nothing to be wrong.
+    const bool is_wrong = song->clip_count > 0 && transport->tempo > 0 && fabs(transport->tempo - song_tempo) > 0.005 * song_tempo;
+    atomic_store_explicit(&kernel->is_tempo_wrong, is_wrong, memory_order_relaxed);
   } else if (isfinite(target)) {
     // Where playing would start, for what to render first.
     atomic_store_explicit(&kernel->seconds, target / song->sample_rate, memory_order_relaxed);
   }
-  kernel->was_playing = is_playing;
-  atomic_store_explicit(&kernel->is_playing, is_playing, memory_order_relaxed);
+}
+
+void ark_process(ark_kernel *kernel, const ark_transport *transport, float *output, int32_t frames) {
+  memset(output, 0, sizeof(float) * (size_t)frames);
+  if (transport->is_offline) end_fade(kernel);
+  for (int32_t done = 0; done < frames;) {
+    if (kernel->fade_length == 0) follow(kernel, transport, done);
+    const ark_snapshot *sounding = kernel->was_playing ? kernel->current : NULL;
+    int32_t count = frames - done;
+    if (kernel->fade_length > 0) {
+      const int32_t left = kernel->fade_length - kernel->fade_done;
+      if (count > left) count = left;
+      const float step = 1.0f / (float)kernel->fade_length;
+      const float gain = step * (float)kernel->fade_done;
+      mix(sounding, kernel->position, output + done, count, gain, step);
+      mix(kernel->fading.snapshot, kernel->fading.position, output + done, count, 1 - gain, -step);
+      kernel->fading.position += count;
+      kernel->fade_done += count;
+      if (kernel->fade_done >= kernel->fade_length) end_fade(kernel);
+    } else {
+      mix(sounding, kernel->position, output + done, count, 1, 0);
+    }
+    if (kernel->was_playing) kernel->position += count;
+    done += count;
+  }
+  if (kernel->was_playing) {
+    atomic_store_explicit(&kernel->seconds, (double)kernel->position / kernel->current->sample_rate, memory_order_relaxed);
+  }
+  atomic_store_explicit(&kernel->is_playing, kernel->was_playing, memory_order_relaxed);
 }

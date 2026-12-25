@@ -3,6 +3,7 @@ import Foundation
 public enum WaveFileError: Error, Equatable {
     case notWave
     case unsupportedFormat(tag: Int, bits: Int)
+    case unsupportedSampleRate(Int)
 }
 
 /// Mono audio in and out of RIFF WAVE files.
@@ -50,7 +51,11 @@ public struct WaveFile: Sendable {
                 case (3, 64): read = { Float(Double(bitPattern: UInt64(u32($0)) | UInt64(u32($0 + 4)) << 32)) }
                 default: throw WaveFileError.unsupportedFormat(tag: format.tag, bits: format.bits)
                 }
-                samples = (0..<size / format.align).map { read(body + $0 * format.align) }
+                guard (1000...400_000).contains(format.rate) else { throw WaveFileError.unsupportedSampleRate(format.rate) }
+                samples = (0..<size / format.align).map {
+                    let sample = read(body + $0 * format.align)
+                    return sample.isFinite ? sample.clamped(to: -16...16) : 0
+                }
                 sampleRate = format.rate
                 return
             }

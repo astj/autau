@@ -24,6 +24,8 @@ public final class Instrument: @unchecked Sendable {
 
     public let session = RenderSession()
     private let lock = NSLock()
+    /// Held while `onChange` runs, which may lead back here.
+    private let changeLock = NSRecursiveLock()
     private var onChange: (@Sendable () -> Void)?
     private var documentStorage = Document()
     private var voicebankStorage = VoicebankState.none
@@ -37,9 +39,10 @@ public final class Instrument: @unchecked Sendable {
         self.onChange = onChange
     }
 
-    /// No more calls of `onChange`. A window may still hold the instrument when the host is done with it.
+    /// No more calls of `onChange` after this returns. A window may still hold the instrument when the host is done
+    /// with it.
     func detach() {
-        lock.withLock { onChange = nil }
+        changeLock.withLock { onChange = nil }
     }
 
     public var document: Document { lock.withLock { documentStorage } }
@@ -72,7 +75,7 @@ public final class Instrument: @unchecked Sendable {
 
     private func change(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) {
         apply(reloadsVoicebank: reloadsVoicebank, body)
-        lock.withLock { onChange }?()
+        changeLock.withLock { onChange?() }
     }
 
     private func apply(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) {

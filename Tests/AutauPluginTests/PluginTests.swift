@@ -53,6 +53,13 @@ private enum Sample {
     static let audio = try! Renderer(voicebank: Voicebank(directory: voicebank), phonemizer: JapanesePhonemizer()).render(score).audio
 }
 
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    func increase() { lock.withLock { value += 1 } }
+}
+
 struct PluginTests {
     @Test func answersHostsAsTheyExpect() {
         let report = auh_check { autauFactory($0) }!
@@ -129,6 +136,27 @@ struct PluginTests {
         #expect(instrument.document.score == Sample.score)
     }
 
+    /// The host closes the plugin while its window tells of a change.
+    @Test func closingWaitsForTheWindow() async {
+        let calls = Counter()
+        let instrument = Instrument {
+            Thread.sleep(forTimeInterval: 0.05)
+            calls.increase()
+        }
+        let change = Task.detached { instrument.setStartBeat(1) }
+        while instrument.document.startBeat != 1 { await Task.yield() }
+        instrument.detach()
+        let count = calls.count
+        await change.value
+        #expect(calls.count == count)
+    }
+
+    @Test func damagedSongsCanBeSaved() throws {
+        let instrument = Instrument()
+        instrument.setScore(try UST.parse(Data("[#SETTING]\nTempo=1e39\n[#0000]\nLength=480\nLyric=a\nPBS=1e39\nPBW=1e39\nPBY=-1e39\n".utf8)))
+        #expect(throws: Never.self) { try instrument.savedState() }
+    }
+
     @Test func refusesWhatItCannotRead() throws {
         let instrument = Instrument()
         instrument.setScore(Sample.score)
@@ -159,6 +187,7 @@ struct PluginTests {
             instrument.setScore(i % 3 == 0 ? Score() : Sample.score)
             instrument.setUsesLyricsAsAliases(i % 5 == 0)
             #expect(host.restore(host.state))
+            #expect(auh_reset_callbacks(pointer))
             try await Task.sleep(for: .milliseconds(5))
         }
         audio.cancel()

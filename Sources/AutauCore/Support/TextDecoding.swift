@@ -98,7 +98,8 @@ extension String {
     }
 }
 
-/// Numbers as UTAU files write them. An empty field counts as 0; nil when it is not a number.
+/// Numbers as UTAU files write them. An empty field counts as 0; nil when it is not a number. No field has a use for
+/// numbers beyond 32 bits, so damaged ones stop there.
 func parseNumber(_ text: some StringProtocol) -> Double? {
     let trimmed = String(text).trimmed
     if trimmed.isEmpty {
@@ -106,7 +107,7 @@ func parseNumber(_ text: some StringProtocol) -> Double? {
     }
     guard trimmed.utf8.allSatisfy({ (0x30...0x39).contains($0) || "+-.eE".utf8.contains($0) }),
           let value = Double(trimmed), value.isFinite else { return nil }
-    return value
+    return value.clamped(to: -2_147_483_648...2_147_483_647)
 }
 
 extension Int {

@@ -148,6 +148,15 @@ void auh_set_transport(auh_host *host, bool is_playing, double beat, double temp
   host->tempo = tempo;
 }
 
+bool auh_reset_callbacks(auh_host *host) {
+  HostCallbackInfo callbacks = {0};
+  if (set(host->plugin, kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0, &callbacks, sizeof callbacks)) return false;
+  callbacks.hostUserData = host;
+  callbacks.beatAndTempoProc = beat_and_tempo;
+  callbacks.transportStateProc2 = transport_state;
+  return set(host->plugin, kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0, &callbacks, sizeof callbacks) == noErr;
+}
+
 bool auh_set_offline(auh_host *host, bool is_offline) {
   const UInt32 value = is_offline;
   return set(host->plugin, kAudioUnitProperty_OfflineRender, kAudioUnitScope_Global, 0, &value, sizeof value) == noErr;

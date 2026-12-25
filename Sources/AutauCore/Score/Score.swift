@@ -23,6 +23,30 @@ public struct Score: Codable, Hashable, Sendable {
     func value(_ expression: NoteExpression, of note: Note) -> Float {
         note.expressions[expression] ?? defaultExpressions[expression] ?? expression.defaultValue
     }
+
+    /// With numbers that arithmetic can take, whatever a file said. Songs do not come near the limits.
+    var limited: Score {
+        func limited(_ expressions: [NoteExpression: Float]) -> [NoteExpression: Float] {
+            expressions.reduce(into: [:]) { $0[$1.key] = $1.value.clamped(to: $1.key.range) }
+        }
+        var score = self
+        score.defaultExpressions = limited(defaultExpressions)
+        for i in notes.indices {
+            let note = notes[i]
+            score.notes[i].position = note.position.clamped(to: -(1 << 31)...1 << 31)
+            score.notes[i].duration = note.duration.clamped(to: -(1 << 31)...1 << 31)
+            score.notes[i].tone = note.tone.clamped(to: -1000...1000)
+            score.notes[i].tuning = note.tuning.clamped(to: -100_000...100_000)
+            score.notes[i].pitchPoints = note.pitchPoints.map { point in
+                PitchPoint(x: point.x.clamped(to: -1e7...1e7), y: point.y.clamped(to: -1e5...1e5), shape: point.shape)
+            }
+            let vibrato = note.vibrato
+            score.notes[i].vibrato = Vibrato(length: vibrato.length, period: vibrato.period, depth: vibrato.depth, fadeIn: vibrato.fadeIn,
+                                             fadeOut: vibrato.fadeOut, shift: vibrato.shift, drift: vibrato.drift)
+            score.notes[i].expressions = limited(note.expressions)
+        }
+        return score
+    }
 }
 
 /// Per-note parameters. Units and ranges are OpenUtau's.

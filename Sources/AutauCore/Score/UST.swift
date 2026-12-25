@@ -69,7 +69,7 @@ public enum UST {
             case "Flags":
                 for flag in parseFlags(value.trimmed) {
                     if let expression = NoteExpression(flag: flag.key) {
-                        score.defaultExpressions[expression] = Float(flag.value)
+                        score.defaultExpressions[expression] = Float(flag.value).clamped(to: expression.range)
                     }
                 }
             default: break
@@ -230,7 +230,7 @@ public enum UST {
         var key = "", value = ""
         func flush() {
             if !key.isEmpty {
-                flags.append((key, Int(value) ?? 0))
+                flags.append((key, (Int(value) ?? 0).clamped(to: -1_000_000...1_000_000)))
             }
             key = ""
             value = ""

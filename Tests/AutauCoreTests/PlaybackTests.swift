@@ -105,6 +105,48 @@ struct RenderKernelTests {
         #expect(output.last == 0)
     }
 
+    /// One change after another, each before the fade of the last one is over.
+    @Test func changesDuringAFadeDoNotClick() {
+        let kernel = RenderKernel()
+        let axis = TimeAxis(tempos: [.init(position: 0, bpm: 120)])
+        func publish(_ value: Float) {
+            kernel.publish([(0, Clip([Float](repeating: value, count: 10_000_000)))], timeAxis: axis, sampleRate: 44100, startBeat: 0)
+        }
+        publish(1)
+        var host = Host(kernel: kernel)
+        var output: [Float] = []
+        for i in 0..<200 {
+            if i % 3 == 0 { host.beat = Double((i * 7) % 50) }
+            if i % 5 == 0 { publish(i % 10 == 0 ? 0.3 : 1) }
+            output += host.play(64, block: 64, isPlaying: i % 4 != 0)
+        }
+        #expect(zip(output, output.dropFirst()).allSatisfy { abs($0 - $1) <= 0.01 })
+        #expect(output.max()! > 0.9)
+    }
+
+    /// The position jumps faster than fades end.
+    @Test func newAudioArrivesWhileTheTempoIsWrong() {
+        let kernel = RenderKernel()
+        let axis = TimeAxis(tempos: [.init(position: 0, bpm: 120)])
+        for value in [Float(0.5), 1] {
+            kernel.publish([(0, Clip([Float](repeating: value, count: 1_000_000)))], timeAxis: axis, sampleRate: 44100, startBeat: 0)
+            var host = Host(kernel: kernel, tempo: 60)
+            #expect(abs(host.play(6400, block: 64).last! - value) < 1e-3)
+        }
+    }
+
+    @Test func noTempoIsWrongWithoutASong() {
+        let kernel = RenderKernel()
+        kernel.publish([], timeAxis: axis, sampleRate: 1000, startBeat: 0)
+        var host = host(kernel)
+        host.tempo = 140
+        _ = host.play(100)
+        #expect(!kernel.status.is_tempo_wrong)
+        publish(1, to: kernel)
+        _ = host.play(100)
+        #expect(kernel.status.is_tempo_wrong)
+    }
+
     @Test func roundingOfTheHostIsNotAJump() {
         let kernel = RenderKernel()
         kernel.publish([(0, Clip((0..<3000).map { Float($0) }))], timeAxis: axis, sampleRate: 1000, startBeat: 0)

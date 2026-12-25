@@ -41,7 +41,7 @@ typedef struct {
 
 typedef struct {
   bool is_playing;
-  /// Whether the host's tempo differs from the song's at this position.
+  /// Whether the host's tempo differs from the song's at this position. Never without clips.
   bool is_tempo_wrong;
   /// In seconds from the start of the song.
   double seconds;

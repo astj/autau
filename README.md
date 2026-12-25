@@ -2,11 +2,22 @@
 
 UTAU 音源を Logic Pro で歌わせる Audio Unit を目指す、開発初期のプロジェクトです。合成エンジンと音源まわりの処理は [OpenUtau](https://github.com/openutau/OpenUtau) を元にしています。
 
-**プラグインはまだありません。** 今できるのは、UST と UTAU 音源から wav を書き出すコマンドラインツールだけです。設計と進み具合は [docs/design.md](docs/design.md) にあります。
+今できるのは、UST と UTAU 音源を読み込んで鳴らすところまでです。Audio Unit は macOS の自動テストで Apple の検証ツール `auval` に合格していますが、**Logic Pro での動作はまだ確認していません。** 音符や歌詞を編集する画面もまだありません。設計と進み具合は [docs/design.md](docs/design.md) にあります。
 
-## 使い方
+## Audio Unit
 
-Swift 6 が必要です。macOS 13 以降向けですが、今のところ Linux でだけ動作を確認しています。
+macOS 13 以降と Swift 6（Xcode のコマンドラインツール）が必要です。次のコマンドで組み立てて、自分のアカウントのプラグインフォルダに入れます。
+
+```
+tools/build-component.sh --install
+auval -v aumu utau Astj
+```
+
+ソフトウェア音源の「astj」の中に「autau」として現れます。音源フォルダと UST を選ぶと、Logic の再生位置に合わせて歌います。テンポは UST に書かれたものを使うので、Logic のテンポを同じにしてください。
+
+## コマンドラインツール
+
+macOS と Linux で動きます。
 
 ```
 swift run -c release autau-cli render <音源フォルダ> <曲.ust> <出力.wav>

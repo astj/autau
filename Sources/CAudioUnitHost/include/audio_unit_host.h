@@ -22,6 +22,8 @@ void auh_close(auh_host *host);
 
 /// What the instrument is told on the next render. Playing moves the position on.
 void auh_set_transport(auh_host *host, bool is_playing, double beat, double tempo);
+/// Takes the callbacks for the transport away, and gives them again.
+bool auh_reset_callbacks(auh_host *host);
 bool auh_set_offline(auh_host *host, bool is_offline);
 /// Renders blocks of up to `max_frames`, and returns whether both channels were equal and there was no error.
 bool auh_render(auh_host *host, float *output, int32_t frames);

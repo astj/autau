@@ -30,6 +30,8 @@ enum Worldline {
 
     /// pYIN pitch, 0 where unvoiced.
     static func estimateF0(_ samples: [Float]) -> [Double] {
+        // The engine cannot take less than a frame.
+        guard samples.count > hopSize else { return silentF0(sampleCount: samples.count) }
         var f0 = [Double](repeating: 0, count: Int(F0FrameCount(Int32(samples.count), Int32(sampleRate), frameMs, 2)))
         let count = F0(samples, Int32(samples.count), Int32(sampleRate), frameMs, 2, &f0)
         f0.removeLast(f0.count - Int(count))
@@ -81,6 +83,9 @@ struct SourceSample {
         }
     }
 
+    /// Above any voice; damaged files have such values, which the analysis cannot take.
+    private static let maximumF0 = 5000.0
+
     /// Averages the voiced values that fall on each frame.
     private static func f0(from file: FrequencyFile, sampleCount: Int) -> [Double] {
         let ratio = Double(Worldline.hopSize) / Double(file.hopSize)
@@ -88,7 +93,7 @@ struct SourceSample {
             let last = file.f0.count - 1
             let from = min(last, Int((Double(i) * ratio).rounded(.down)))
             let to = min(last, Int((Double(i + 1) * ratio).rounded(.up)))
-            let voiced = file.f0[from...to].filter { $0 > Worldline.f0Floor }
+            let voiced = file.f0[from...to].filter { $0 > Worldline.f0Floor && $0 < maximumF0 }
             return voiced.isEmpty ? 0 : voiced.reduce(0, +) / Double(voiced.count)
         }
     }
@@ -99,7 +104,7 @@ struct AnalyzedSegment {
     enum Failure: Error { case emptyRange }
 
     let features: Worldline.Features
-    /// Frames of `features` before the segment starts.
+    /// Frames of `features` before the segment starts; negative when the segment starts first.
     let skip: Int
     /// Phrase frames: start, end of the fade-in, start of the fade-out, end.
     let start: Int
@@ -109,15 +114,19 @@ struct AnalyzedSegment {
 
     init(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws {
         let frameMs = Worldline.frameMs
-        skip = Int((segment.skip / frameMs).roundedToEven)
+        let skipped = Int((segment.skip / frameMs).roundedToEven)
         start = max(0, Int((segment.position / frameMs).roundedToEven))
         fadeInEnd = max(start + 1, Int(((segment.position + segment.fadeIn) / frameMs).roundedToEven))
         end = Int(((segment.position + segment.length) / frameMs).roundedToEven)
         fadeOutStart = min(end - 1, Int(((segment.position + segment.length - segment.fadeOut) / frameMs).roundedToEven))
-        features = try Self.stretch(segment, source: source, cache: cache)
+        // Only the frames that will sound.
+        let used = max(0, skipped)..<max(0, skipped, skipped + end - start)
+        skip = min(0, skipped)
+        features = try Self.stretch(segment, frames: used, source: source, cache: cache)
     }
 
-    private static func stretch(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws -> Worldline.Features {
+    private static func stretch(_ segment: Phrase.Segment, frames: Range<Int>, source: SourceSample,
+                                cache: AnalysisCache) throws -> Worldline.Features {
         let frameMs = Worldline.frameMs
         let hop = Worldline.hopSize
         let totalMs = Double(source.samples.count) / Double(Worldline.sampleRate) * 1000
@@ -140,18 +149,20 @@ struct AnalyzedSegment {
         }
 
         // The consonant keeps its speed, set by the velocity. The rest is slowed down to fill the length, never sped up.
-        let count = Int((segment.stretchedLength / frameMs).rounded(.up))
+        let totalCount = Int((segment.stretchedLength / frameMs).rounded(.up))
         let consonantSpeed = pow(0.5, 1 - Double(segment.velocity) / 100)
         let sourceVowelMs = Double(endFrame - firstFrame) * frameMs - offsetInFrame - segment.consonant
         let consonantMs = segment.consonant / consonantSpeed
-        let vowelMs = Double(count) * frameMs - consonantMs
+        let vowelMs = Double(totalCount) * frameMs - consonantMs
         let vowelSpeed = vowelMs > 0 ? (sourceVowelMs / vowelMs).clamped(to: 0.01...1) : 1
 
         let bins = Worldline.bins
+        let frames = frames.clamped(to: 0..<totalCount)
+        let count = frames.count
         var result = Worldline.Features(f0: .init(repeating: 0, count: count), spectrum: .init(repeating: 0, count: count * bins),
                                         aperiodicity: .init(repeating: 0, count: count * bins))
         for i in 0..<count {
-            let ms = Double(i) * frameMs
+            let ms = Double(frames.lowerBound + i) * frameMs
             let sourceMs = ms < consonantMs ? ms * consonantSpeed : segment.consonant + (ms - consonantMs) * vowelSpeed
             let position = ((sourceMs + offsetInFrame) / frameMs + Double(firstFrame - from)).clamped(to: 0...Double(f0.count - 1))
             let index = Int(position)
