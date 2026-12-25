@@ -30,7 +30,8 @@ struct PianoRollLayout: Equatable {
 
     func x(ofTick tick: Double) -> CGFloat { CGFloat(tick) / CGFloat(TimeAxis.ticksPerQuarter) * pointsPerQuarter }
     func tick(atX x: CGFloat) -> Double { Double(x / pointsPerQuarter) * Double(TimeAxis.ticksPerQuarter) }
-    func y(ofTone tone: Int) -> CGFloat { CGFloat(Self.tones.upperBound - tone) * rowHeight }
+    /// Takes any number that a file may have.
+    func y(ofTone tone: Int) -> CGFloat { (CGFloat(Self.tones.upperBound) - CGFloat(tone)) * rowHeight }
 
     /// The middle of the row for a whole tone. For what a damaged file may ask for, far away but still a place.
     func y(ofPitch pitch: Float) -> CGFloat {

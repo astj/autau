@@ -101,10 +101,16 @@ final class EditorModel: ObservableObject {
 
     func togglePlaying() {
         if status.isPlaying {
-            player?.stop()
+            stop()
         } else {
             player?.play(instrument, from: cursor)
         }
+    }
+
+    /// The kernel takes a moment to notice; until then nothing here may start the player again.
+    private func stop() {
+        player?.stop()
+        status.isPlaying = false
     }
 
     /// Goes on from there when playing.
@@ -138,7 +144,7 @@ final class EditorModel: ObservableObject {
         keepAccess(to: url)
         do {
             let parts = try SongFile.load(contentsOf: url)
-            player?.stop()
+            stop()
             cursor = 0
             instrument.setScore(parts[0])
             openedSongs += 1

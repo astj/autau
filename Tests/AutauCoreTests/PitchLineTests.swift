@@ -37,7 +37,10 @@ struct PitchLineTests {
         #expect(PitchLine.lines(of: Score()).isEmpty)
         var note = Note(position: .min, duration: .max, tone: .max, lyric: "あ", tuning: .min)
         note.pitchPoints = [PitchPoint(x: -.infinity, y: .infinity), PitchPoint(x: .nan, y: .nan)]
-        #expect(PitchLine.lines(of: Score(tempos: [TempoChange(position: 0, bpm: .nan)], notes: [note, note])).allSatisfy { $0.tones.count < 10_000_000 })
+        #expect(PitchLine.lines(of: Score(tempos: [TempoChange(position: 0, bpm: .nan)], notes: [note, note])).allSatisfy { $0.tones.count <= PitchLine.maximumCount })
+        let long = (0..<40).map { Note(position: $0 * 50_000_000, duration: 20_000_000, tone: 60, lyric: "あ") }
+        let lines = PitchLine.lines(of: Score(tempos: [TempoChange(position: 0, bpm: 10_000)], notes: long))
+        #expect(!lines.isEmpty && lines.reduce(0) { $0 + $1.tones.count } <= PitchLine.maximumCount)
         note.position = 100
         note.duration = 480
         #expect(PitchLine.lines(of: Score(notes: [note])).count == 1)

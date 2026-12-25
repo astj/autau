@@ -59,6 +59,10 @@ struct PianoRollLayoutTests {
         let start = layout.start(of: score, visibleHeight: 400)
         #expect(start.x == 0 && start.y == 0)
         #expect(layout.width(of: score) < 1e8)
+        for tone in [Int.min, .max] {
+            let frame = layout.frame(of: Note(position: .min, duration: .max, tone: tone, lyric: ""))
+            #expect(!frame.intersects(CGRect(x: 0, y: 0, width: 1000, height: layout.height)))
+        }
         #expect(layout.width(of: Score(notes: [Note(position: .max, duration: .max, tone: .min, lyric: "")])) < 1e8)
     }
 

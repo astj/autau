@@ -50,9 +50,10 @@ struct PianoRollView: View {
                 changed.pointsPerQuarter = new
                 scroll(to: CGPoint(x: changed.x(ofTick: tick) - anchor, y: offset.y))
             }
-            .task(id: model.status.isPlaying) {
+            .task(id: Following(isPlaying: model.status.isPlaying, width: grid.width)) {
+                var wasVisible = true
                 while model.status.isPlaying, !Task.isCancelled {
-                    follow(grid: grid)
+                    wasVisible = follow(width: grid.width, wasVisible: wasVisible)
                     try? await Task.sleep(for: .milliseconds(50))
                 }
             }
@@ -104,12 +105,20 @@ struct PianoRollView: View {
         scroll(to: layout.start(of: model.document.score, visibleHeight: grid.height))
     }
 
-    /// Turns the page when the playhead leaves it.
-    private func follow(grid: CGSize) {
+    private struct Following: Equatable {
+        var isPlaying: Bool
+        var width: CGFloat
+    }
+
+    /// Turns the page when the playhead leaves it, but lets the user look elsewhere. Returns whether the playhead is
+    /// in sight.
+    private func follow(width: CGFloat, wasVisible: Bool) -> Bool {
         let x = x(ofSeconds: model.playhead)
-        if x < offset.x || x > offset.x + grid.width * 0.95 {
-            scroll(to: CGPoint(x: x - grid.width * 0.05, y: offset.y))
+        let isVisible = x >= offset.x && x <= offset.x + width * 0.95
+        if wasVisible, !isVisible {
+            scroll(to: CGPoint(x: x - width * 0.05, y: offset.y))
         }
+        return isVisible
     }
 
     private func x(ofSeconds seconds: Double) -> CGFloat {
