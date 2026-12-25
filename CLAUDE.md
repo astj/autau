@@ -1,0 +1,42 @@
+# autau の開発メモ
+
+UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](README.md)、設計・決定の理由・進み具合は [docs/design.md](docs/design.md)。**作業の前に design.md を通しで読む。** Mac で始めるときは、その 9 章から。
+
+## 進め方の決まり
+
+- 開発は `main` に直接 commit / push してよい。捨てるかもしれない変更だけブランチに分ける。PR は頼まれたときだけ作る。
+- GitHub Actions（`macos.yml`、手動起動）は、ここぞの時だけ使う。普段の確認は手元で済ませる。
+- キリのいいところでコードレビューをかけ、指摘を直す。
+- 会話と文書は日本語、コード中のコメントとコミットメッセージは英語。
+- 決めたことや確かめたことは design.md に残す。「確認済み」「資料」「要実機確認」を区別して書く。
+
+## してはいけないこと
+
+- **GPL のコードを入れない。** 特に OpenUtau の `cpp/worldline` にある `spline.h`。このリポジトリは MIT で公開している。取り込んだコードは `THIRD_PARTY_NOTICES.md` に書く。
+- **音源、他人の UST、それらから作った wav を commit しない。** 手元の音源で試した結果も同じ。テストには `AutauTestKit` が作る音源を使う。
+- **壊れたファイルでホストを落とさない。** 読み込んだ数値は、使う前に範囲を確かめる。読み込む形式を増やしたら `DamagedFileTests` にも足す。
+- **オーディオスレッド（`ark_process` と、描画の呼び出し）で、確保・ロック・Swift の実行をしない。** 例外はオフライン描画で合成を待つときだけ。
+- **ロックを持ったままホストを呼ばない。** `Instrument.onChange` の先はホストのコードで、ここへ戻ってくることも、別のロックを待つこともある。
+
+## 構成の決まり
+
+- `AutauCore` は譜面・音源・合成・再生だけを持ち、Audio Unit にも画面にも依存させない。`Instrument` もホストと画面を知らない。
+- macOS でしかビルドされないのは `Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行だけ。ロジックはここに置かず、Linux でもテストできる側に置く。
+- 音は OpenUtau（WORLDLINE-R）に合わせる。変えるときは意図した違いとして design.md に書く。
+- .NET の `Math.Round` は偶数丸めなので、移植では `.rounded(.toNearestOrEven)` を使う。
+- Linux 用の `CAppleAudio` は Apple のヘッダの代わりの自前の宣言。必要になったものだけ足す。ヘッダの中身を写さない。
+- 保存する形（`Instrument.Document`、`Score`）を変えるときは、前の版で保存したものが読めるようにする。読めなくなるなら `SavedState.currentVersion` を上げる。
+
+## コマンド
+
+```
+swift build --build-tests -c release -Xswiftc -enable-testing
+swift test --skip-build -c release -Xswiftc -enable-testing
+```
+
+- release で回す（debug では合成が遅い）。
+- 合成・再生・C のコードを変えたら、`--sanitize address` と `--sanitize thread` でも回す。`--scratch-path` でビルド先を分けると同時に回せる。
+- 読み込みを変えたら `AUTAU_DAMAGE=<件数>` を付けて、壊れたファイルのテストを増やす。
+- 合成や音素化を変えたら、OpenUtau 本体とも比べる（[tools/reference](tools/reference/README.md)）。普段のテストは、リポジトリにある 6 曲分の値だけを見る。
+- Mac で組み立てて確かめる: `tools/build-component.sh --install && auval -v aumu utau Astj && swift tools/check-view.swift`
+- macOS の CI: `gh api -X POST repos/astj/autau/actions/workflows/macos.yml/dispatches -f ref=main`
