@@ -20,11 +20,15 @@ case ("render", 4):
         let clock = ContinuousClock()
         let start = clock.now
         let voicebank = try Voicebank(directory: paths[0])
-        let score = try SongFile.load(contentsOf: paths[1])[0]
+        let song = try SongFile.load(contentsOf: paths[1])
+        let score = song.parts[0]
         let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer).render(score)
         let (file, reduction) = WaveFile(samples: audio).withoutClipping()
         try file.data().write(to: paths[2])
         if reduction > 0 { print("turned down by \(String(format: "%.1f", reduction)) dB to avoid clipping") }
+        for omission in SongFile.Omission.allCases where song.omissions.contains(omission) {
+            FileHandle.standardError.write(Data("left out: \(omission)\n".utf8))
+        }
         for problem in problems {
             FileHandle.standardError.write(Data("note \(problem.noteIndex) (\(score.notes[problem.noteIndex].lyric)): \(problem.kind)\n".utf8))
         }

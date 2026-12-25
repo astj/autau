@@ -2,20 +2,33 @@ import Foundation
 
 /// Songs in any of the formats that can be read.
 public enum SongFile {
-    public static let extensions = ["ust", "mid", "midi"]
+    public static let extensions = ["ust", "ustx", "mid", "midi"]
 
     public enum Failure: Error { case noNotes }
 
-    /// The parts of a song, at least one, each with a name.
-    public static func load(contentsOf url: URL) throws -> [Score] {
-        guard ["mid", "midi"].contains(url.pathExtension.lowercased()) else { return [try UST.load(contentsOf: url)] }
-        var scores = try MIDIFile.parse(Data(contentsOf: url))
-        if scores.isEmpty {
+    public struct Song: Sendable {
+        /// At least one, each with a name.
+        public var parts: [Score]
+        public var omissions: Set<Omission> = []
+    }
+
+    /// What a file sets that has no place in a score.
+    public enum Omission: CaseIterable, Sendable {
+        case pitchCurve, otherCurves, voiceColor, phonemeTiming
+    }
+
+    public static func load(contentsOf url: URL) throws -> Song {
+        var song = switch url.pathExtension.lowercased() {
+        case "mid", "midi": Song(parts: try MIDIFile.parse(Data(contentsOf: url)))
+        case "ustx": try USTX.parse(Data(contentsOf: url))
+        default: Song(parts: [try UST.load(contentsOf: url)])
+        }
+        if song.parts.isEmpty {
             throw Failure.noNotes
         }
-        for i in scores.indices where scores[i].name.trimmed.isEmpty {
-            scores[i].name = url.deletingPathExtension().lastPathComponent
+        for i in song.parts.indices where song.parts[i].name.trimmed.isEmpty {
+            song.parts[i].name = url.deletingPathExtension().lastPathComponent
         }
-        return scores
+        return song
     }
 }

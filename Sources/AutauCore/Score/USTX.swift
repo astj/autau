@@ -1,0 +1,106 @@
+// The format is that of OpenUtau (MIT, Copyright (c) 2014 StAkira): Format/USTx.cs, Ustx/UProject.cs, Ustx/UNote.cs
+import Foundation
+
+public enum USTXError: Error, Equatable {
+    case notUSTX
+}
+
+/// Reads projects of OpenUtau.
+enum USTX {
+    /// A score for each track that has notes.
+    static func parse(_ data: Data) throws -> SongFile.Song {
+        let project = try YAML.parse(data)
+        guard project["ustx_version"] != nil || project["voice_parts"] != nil else { throw USTXError.notUSTX }
+        // "0.10" comes after "0.9".
+        let version = (project["ustx_version"]?.text ?? "0.6").split(separator: ".").map { Int($0) ?? 0 }
+        func isBefore(_ minor: Int) -> Bool { version.lexicographicallyPrecedes([0, minor]) }
+
+        var tempos = (project["tempos"]?.items ?? []).compactMap { tempo in
+            tempo["bpm"]?.number.map { TempoChange(position: tempo["position"]?.integer ?? 0, bpm: $0) }
+        }
+        if tempos.isEmpty {
+            tempos = [TempoChange(position: 0, bpm: project["bpm"]?.number ?? 120)]
+        }
+
+        var omissions: Set<SongFile.Omission> = []
+        var notes: [Int: [Note]] = [:]
+        for part in project["voice_parts"]?.items ?? [] {
+            let start = part["position"]?.integer ?? 0
+            for item in part["notes"]?.items ?? [] {
+                notes[part["track_no"]?.integer ?? 0, default: []].append(note(from: item, start: start, isOld: isBefore(5), omissions: &omissions))
+            }
+            for curve in part["curves"]?.items ?? [] where curve["ys"]?.items.contains(where: { $0.number ?? 0 != 0 }) == true {
+                omissions.insert(curve["abbr"]?.text == "pitd" ? .pitchCurve : .otherCurves)
+            }
+        }
+
+        // What OpenUtau calls a project that was given no name.
+        let name = project["name"]?.text.flatMap { $0 == "New Project" ? nil : $0 } ?? ""
+        let tracks = project["tracks"]?.items ?? []
+        let parts = notes.sorted { $0.key < $1.key }.map { number, trackNotes in
+            let track = tracks.indices.contains(number) ? tracks[number] : .null
+            var score = Score(name: notes.count == 1 ? name : track["track_name"]?.text ?? "", tempos: tempos,
+                              notes: trackNotes.sorted { $0.position < $1.position })
+            let ofTrack = (track["track_expressions"]?.items ?? []).compactMap { item in item["abbr"]?.text.map { ($0, item) } }
+            for (abbreviation, descriptor) in (project["expressions"]?.entries ?? [:]).map({ ($0.key, $0.value) }) + ofTrack {
+                guard let expression = expressions[abbreviation],
+                      let value = descriptor["custom_default_value"]?.number ?? descriptor["default_value"]?.number else { continue }
+                // OpenUtau's usual breath is 0, which stands for no change.
+                let usual = expression == .breath ? 0 : expression.defaultValue
+                score.defaultExpressions[expression] = Float(value) == usual ? nil : Float(value).clamped(to: expression.range)
+            }
+            return score
+        }
+        return SongFile.Song(parts: parts, omissions: omissions)
+    }
+
+    private static let expressions: [String: NoteExpression] = [
+        "vel": .velocity, "vol": .volume, "atk": .attack, "acc": .attack, "dec": .decay, "mod": .modulation,
+        "gen": .gender, "bre": .breath, "lpf": .lowpass, "norm": .normalize,
+    ]
+
+    private static func note(from item: YAML, start: Int, isOld: Bool, omissions: inout Set<SongFile.Omission>) -> Note {
+        var lyric = item["lyric"]?.text ?? ""
+        if isOld, lyric.hasPrefix("...") {
+            lyric = lyric.replacingOccurrences(of: "...", with: "+")
+        }
+        var note = Note(position: start + (item["position"]?.integer ?? 0), duration: item["duration"]?.integer ?? 0,
+                        tone: item["tone"]?.integer ?? 0, lyric: lyric, tuning: item["tuning"]?.integer ?? 0,
+                        snapsFirstPitchPoint: item["pitch"]?["snap_first"]?.bool ?? true)
+
+        let points = (item["pitch"]?["data"]?.items ?? []).map { point in
+            // Splines ("sp") are drawn as the usual curve.
+            let shape: PitchPoint.Shape = switch point["shape"]?.text {
+            case "l": .linear
+            case "i": .sineIn
+            case "o": .sineOut
+            default: .sineInOut
+            }
+            return PitchPoint(x: Float(point["x"]?.number ?? 0), y: Float(point["y"]?.number ?? 0), shape: shape)
+        }
+        if points.count > 1 {
+            note.pitchPoints = points.sorted { $0.x < $1.x }
+        }
+
+        if let vibrato = item["vibrato"] {
+            func value(_ key: String, _ usual: Float) -> Float { vibrato[key]?.number.map { Float($0) } ?? usual }
+            note.vibrato = Vibrato(length: value("length", 0), period: value("period", 175), depth: value("depth", 25), fadeIn: value("in", 10),
+                                   fadeOut: value("out", 10), shift: value("shift", 0), drift: value("drift", 0))
+        }
+
+        // These are for each phoneme of the note. The first one stands for all.
+        let phonemes = (item["phoneme_expressions"]?.items ?? []).sorted { $0["index"]?.integer ?? 0 < $1["index"]?.integer ?? 0 }
+        for phoneme in phonemes {
+            guard let abbreviation = phoneme["abbr"]?.text, let value = phoneme["value"]?.number else { continue }
+            if let expression = expressions[abbreviation] {
+                note.expressions[expression] = note.expressions[expression] ?? Float(value).clamped(to: expression.range)
+            } else if abbreviation == "clr", value != 0 {
+                omissions.insert(.voiceColor)
+            }
+        }
+        if item["phoneme_overrides"]?.items.isEmpty == false {
+            omissions.insert(.phonemeTiming)
+        }
+        return note
+    }
+}

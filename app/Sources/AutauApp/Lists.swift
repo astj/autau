@@ -15,7 +15,7 @@ struct SongList: View {
             List {
                 Section {
                     Button { workspace.closeSheet { workspace.add(Score(name: "新しい曲")) } } label: { Label("新しい曲", systemImage: "plus") }
-                    Button { isPicking = true } label: { Label("UST / MIDI を読み込む", systemImage: "square.and.arrow.down") }
+                    Button { isPicking = true } label: { Label("UST / USTX / MIDI を読み込む", systemImage: "square.and.arrow.down") }
                 }
                 Section("曲") {
                     ForEach(workspace.songs) { song in row(song) }

@@ -254,16 +254,20 @@ public final class EditorModel: ObservableObject {
         refresh()
     }
 
-    /// Reads a UST or MIDI file. Asks which part to take when there are several.
+    /// Reads a UST, USTX or MIDI file. Asks which part to take when there are several.
     public func openSong(_ url: URL) {
         keepAccess(to: url)
         do {
-            let parts = try SongFile.load(contentsOf: url)
+            let song = try SongFile.load(contentsOf: url)
             message = ""
-            if parts.count == 1 {
-                openPart(parts[0])
+            if song.parts.count == 1 {
+                openPart(song.parts[0])
             } else {
-                self.parts = parts
+                parts = song.parts
+            }
+            let omissions = SongFile.Omission.allCases.filter(song.omissions.contains).map(\.title)
+            if !omissions.isEmpty {
+                message = "\(url.lastPathComponent) のうち、\(omissions.joined(separator: "、"))はまだ反映できません。"
             }
         } catch {
             message = "\(url.lastPathComponent) を読めません: \(error)"
@@ -309,3 +313,15 @@ public final class EditorModel: ObservableObject {
     }
 }
 #endif
+
+private extension SongFile.Omission {
+    /// As OpenUtau has them.
+    var title: String {
+        switch self {
+        case .pitchCurve: "ピッチ曲線（PITD）"
+        case .otherCurves: "その他の表情カーブ"
+        case .voiceColor: "voice color（CLR）"
+        case .phonemeTiming: "音素タイミング"
+        }
+    }
+}

@@ -282,7 +282,7 @@ final class Workspace: ObservableObject {
             var document = Instrument.Document()
             document.voicebankPath = voicebank.path
             document.usesLyricsAsAliases = !song.isJapanese
-            document.score = try SongFile.load(contentsOf: file)[0]
+            document.score = try SongFile.load(contentsOf: file).parts[0]
             model.open(document)
         } catch {
             self.error = "\(error)"
