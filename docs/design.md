@@ -25,7 +25,7 @@ UTAU の合成は、鳴らす前に前後の音符が分かっていることを
 - VCV/CVVC は、直前・直後の歌詞で使う音が変わる。
 - 歌詞を MIDI で受け取る経路がない（AU に届くのは note や CC）。
 
-そこで、譜面をプラグインが保持し、フレーズ単位で先に合成しておき、Logic の再生位置に合わせて流す。Synthesizer V も、音符はプラグイン側のエディタで入力するか、DAW から書き出した MIDI を読み込むよう案内している（資料: [ドキュメント](https://sv2.docs.dreamtonics.com/en/ara-bridge)）。
+そこで、譜面をプラグインが保持し、フレーズ単位で先に合成しておき、Logic の再生位置に合わせて流す。
 
 譜面の入れ方の候補:
 
@@ -36,6 +36,24 @@ UTAU の合成は、鳴らす前に前後の音符が分かっていることを
 | 再生キャプチャ | Logic のリージョンを一度再生し、届いた note を譜面にする（要実機確認） |
 | プラグイン内で編集 | ピアノロール。UI の工数が大きい |
 
+### 他のバーチャルシンガー系の調査
+
+公式ドキュメントを検索経由で調べた（資料。原文のサイトはこの環境から開けず、検索結果の要約と引用に基づく）。
+
+| 製品 | 音符と歌詞を編集する場所 | DAW からの取り込み | テンポ同期 |
+|---|---|---|---|
+| [Synthesizer V 2](https://sv2.docs.dreamtonics.com/en/plugins) | プラグイン内（DAW のピアノロールではない） | MIDI ファイル | 単体では追従せず、ARA 併用で追従 |
+| [Piapro Studio](https://piaprostudio.com/?page_id=28&lang=en) | プラグイン内のピアノロール | 未確認 | 再生・テンポ・拍子を自動同期。譜面は DAW のプロジェクトに保存 |
+| [VOCALOID6](https://www.vocaloid.com/en/learn/ln6201/) | エディタ（AU 版あり。AU の窓でどこまで編集できるかは未確認） | MIDI ファイル（歌詞も変換） | ARA 用プラグイン併用 |
+| [VoiSona Song](https://manual.voisona.com/en/song/pc/2b6e9bc7efb18046ab38c34fd1565998) | プラグインの編集画面 | MIDI / MusicXML | DAW に合わせるか自前かを選択 |
+| [ACE Studio](https://docs.acestudio.ai/daw-integration/ace-bridge-2) | 別アプリ。プラグインは橋渡し役 | 再生中の MIDI を録音して送る | 再生開始時に取得、または ARA 併用 |
+| [Emvoice One](https://musicradar.com/news/you-can-now-use-your-midi-keyboard-with-the-next-gen-emvoice-one-vocal-synth-plugin) | プラグイン内のピアノロール | 再生中の MIDI を取り込む | 未確認 |
+
+ここから採る方針:
+
+- **音符と歌詞はプラグイン内でセットで編集する。** 調べた範囲では主流で、DAW 側の MIDI に歌詞だけ付ける製品は見当たらなかった。
+- **DAW からの入口は MIDI ファイルを先に、再生の取り込みは後に。** 後者も ACE Studio と Emvoice に前例がある。
+- **ARA は当面使わない。** Logic では、VOCALOID6・VoiSona・ACE Studio がいずれも Apple Silicon で Rosetta 起動を案内している。
 ## 3. 構成
 
 ```
@@ -90,7 +108,7 @@ Logic Pro
 - **丸めの違い。** .NET の `Math.Round` は既定で偶数丸め、Swift の `rounded()` は四捨五入。`.toNearestOrEven` を使う。
 - **ファイル名の NFC/NFD。** oto.ini の表記と実ファイル名の正規化が食い違うことがある。本家も個別に対処している。
 - **「〜」の変換先。** Shift-JIS の波ダッシュは、環境により別の文字になりうる。macOS でも同じ結果になるか確認する。
-- **旧来の resampler (.exe) は対象外。** Windows 用の外部プログラムなので AU からは使わない。
+- **外部 resampler は「いつか」。** 外部プロセスの起動とファイル受け渡しが前提で、AU から直接は動かしにくい。合成部をフレーズ単位の差し替え可能な部品にしておき、後から足せるようにする。
 
 ライセンス: OpenUtau は MIT、WORLD / libpyin / libgvps は BSD 系で、著作権表示を同梱すればよい。音源は配布者ごとの規約があるので、リポジトリには入れない。
 
@@ -102,7 +120,7 @@ Logic Pro
 - AUv3 は必ず App Sandbox に入り、ユーザーが選んだフォルダをプロジェクト再読み込み時に開けなくなる問題が報告されている（資料: [Apple Developer Forums](https://developer.apple.com/forums/thread/679409)）。音源フォルダを読む本プラグインとは相性が悪い。
 - ただし、Apple Silicon の Logic はプラグイン全般をサンドボックスで動かすという報告もある（資料: [JUCE Forum](https://forum.juce.com/t/auv2-and-auv3-compatibility/56300)）。AUv2 でどこまで読めるかは要実機確認。
 
-テンポにも制約がある。AU が受け取れるのは**現在位置のテンポと拍だけ**で、曲全体のテンポ変化は分からない（資料: [FB25609451](https://developer.apple.com/forums/thread/858067)）。最初は一定テンポか、MIDI ファイルから読んだテンポ変化で扱い、Logic と食い違えば画面で警告する。
+テンポにも制約がある。AU が受け取れるのは**現在位置のテンポと拍だけ**で、曲全体のテンポ変化は分からない（資料: [FB25609451](https://developer.apple.com/forums/thread/858067)）。最初は、読み込んだ UST / MIDI に書かれたテンポ（途中の変化も含む）で合成し、Logic と食い違えば画面で警告する。
 
 ### Mac で最初に確かめること
 
@@ -114,27 +132,43 @@ Logic Pro
 4. リージョンの note が正しい拍で届くか（キャプチャ方式の可否）
 5. オフラインバウンスを検知でき、合成完了まで待てるか
 6. 状態の保存・復元と、SwiftUI の画面表示
+7. **プラグインの画面で日本語入力ができるか。** VoiSona の FAQ によると、Apple Silicon の Logic ではプラグインに文字入力やショートカットが届かないことがある（資料: 上の表のリンク先）。歌詞編集の成否に関わる。駄目なら別ウィンドウや別アプリでの編集を検討する
+
+### 配布
+
+配布できる前提で進める。実現の障壁になるなら個人利用に切り替える。
+
+- Developer ID で署名・公証し、Mac App Store を使わずに配る。App Store で配るには AUv3 が必要になるため、当面は目指さない。
+- ソースコードは公開する方向。OpenUtau に合わせて MIT を候補とし、GPL の `spline.h` は最初から入れない。著作権表示（OpenUtau, WORLD, libpyin, libgvps）は M0 で用意する。
+- 公開リポジトリでは標準の Actions ランナーが無料で、macOS も含まれる。公開すれば CI の制約はほぼなくなる。
 
 ## 7. 進め方
 
 | 段階 | 内容 | 場所 |
 |---|---|---|
 | M0 | パッケージの土台、エンジン組み込み（GPL 除去・乱数修正）、正解データ生成ツール | Linux |
-| M1 | CLI で UST/USTX → wav。日本語の単独音と連続音で OpenUtau と比較 | Linux |
+| M1 | CLI で UST → wav。歌詞をそのまま音素として使い、OpenUtau と比較 | Linux |
+| M1.5 | 音素化（単独音 → 連続音の変換、CVVC、presamp）を順に追加 | Linux |
 | S1 | 6 章の実機確認用 AU。M0 以降いつでもよく、早いほどよい | **Mac** |
 | M2 | フレーズの差分合成、キャッシュ、再生位置に追従するプレイヤー（ホストを模擬してテスト） | Linux |
 | M3 | AU に組み込み、Logic で再生・保存・バウンス | **Mac** |
 | M4 | 編集画面 | **Mac** |
 
-CI: リポジトリは private なので、Actions の利用枠を消費する。自動実行はせず、テストは手元で回す。macOS ビルドが必要なら手動起動のワークフローに限る。
+CI: リポジトリは現在 private なので、Actions の利用枠を消費する。自動実行はせず、テストは手元で回す。macOS ビルドが必要なら手動起動のワークフローに限る。
 
-## 8. 機能スコープ（たたき台・未合意）
+## 8. 機能スコープ
+
+最終的には単独音・連続音・CVVC のすべてに対応する。最初の版は、不確実性が最も低い範囲に絞る。
+
+**最初の版は「既存の UST を読み込んで、Logic で鳴らす」。** UST の歌詞には、音源のエイリアス（`あ` や `a か`）がそのまま書かれていることが多い。その場合は歌詞をそのまま音素として使えばよく、音素化の実装なしで単独音・連続音・CVVC のどれも鳴らせる。OpenUtau の `DefaultPhonemizer` も同じ動作をする。
 
 | 区分 | 機能 |
 |---|---|
-| 最初の版 | UTAU 音源（単独音・連続音）、マルチピッチ (prefix.map)、WORLDLINE-R、ピッチベンド、ビブラート、音量などの基本パラメータ、MIDI / UST / USTX の読み込み、1 インスタンス 1 声、歌詞の編集、保存とバウンス |
-| 次の版以降 | CVVC / presamp、ボイスカラー、gender・tension・breathiness などのカーブ、再生キャプチャ、本格的なピアノロール、曲中のテンポ変化 |
-| やらない | DiffSinger / ENUNU / VOICEVOX / Vogen、WORLDLINE-R1.1 / R2、外部 resampler / wavtool、UTAU プラグイン、日本語以外の音素化、Expression Graph やスクリプト、複数トラックとミキサー、音源の作成・oto 編集、USTX の書き出し、Windows / Linux 版 |
+| 最初の版 | UST の読み込み（音符・歌詞・ピッチベンド・ビブラート・エンベロープ・テンポ）、UTAU 音源、マルチピッチ (prefix.map)、WORLDLINE-R、開始小節の指定、譜面の表示と歌詞の修正、保存とバウンス。1 インスタンス 1 声 |
+| 次 | 音素化（連続音、CVVC、presamp）、プラグイン内での音符の追加・移動・長さ変更、MIDI ファイルと USTX の読み込み |
+| その後 | ピッチ・ビブラート・各種カーブの編集、ボイスカラー、再生中の MIDI の取り込み、WORLDLINE-R1.1 / R2 |
+| いつか | 外部 resampler / wavtool |
+| やらない（異論があれば見直す） | DiffSinger などの AI 音源、日本語以外の音素化、UTAU プラグイン、Expression Graph やスクリプト、複数トラックとミキサー、音源の作成・oto 編集、Windows / Linux 版 |
 
 「本家と同じ音」は、WORLDLINE-R 選択時の OpenUtau と聴感上同じであることを目標とし、波形のビット一致は求めない。
 
