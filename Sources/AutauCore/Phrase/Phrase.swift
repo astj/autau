@@ -117,7 +117,8 @@ public struct Phrase: Hashable, Sendable {
         let leading = max(0, timeAxis.tick(atMilliseconds: first.positionMs) - timeAxis.tick(atMilliseconds: start))
         let pitchStart = first.position - leading
         let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
-                                        count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis)
+                                        count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis,
+                                        deviation: score.pitchDeviation)
         f0 = (0..<Int((lengthMs / Worldline.frameMs).rounded(.up))).map { frame in
             let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * Worldline.frameMs) - pitchStart
             let index = max(0, tick / PitchCurve.interval)

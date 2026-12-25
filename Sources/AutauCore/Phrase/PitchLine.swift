@@ -9,6 +9,7 @@ public struct PitchLine: Hashable, Sendable {
     public var start: Int
     /// In semitones; 60 is C4.
     public var tones: [Float]
+    var end: Int { start + (tones.count - 1) * Self.interval }
 
     /// Longer lines are left out, as phrases like that are not sung either.
     private static let maximumLengthMs = 10.0 * 60 * 1000
@@ -32,7 +33,7 @@ public struct PitchLine: Hashable, Sendable {
             let isLast = i + 1 == notes.count || notes[i + 1].overlapsPrevious || notes[i + 1].position != notes[i].end
             if isLast, let first = run.first, let last = run.last {
                 if let line = line(of: notes, indices: run, previousEnd: first > 0 ? notes[first - 1].end : nil, end: notes[last].end,
-                                   maximumCount: maximumCount - count, timeAxis: timeAxis) {
+                                   maximumCount: maximumCount - count, timeAxis: timeAxis, deviation: score.pitchDeviation) {
                     count += line.tones.count
                     lines.append(line)
                 }
@@ -43,7 +44,7 @@ public struct PitchLine: Hashable, Sendable {
     }
 
     private static func line(of notes: [NoteLayout], indices: [Int], previousEnd: Int?, end: Int, maximumCount: Int,
-                             timeAxis: TimeAxis) -> PitchLine? {
+                             timeAxis: TimeAxis, deviation: PitchDeviation) -> PitchLine? {
         let first = notes[indices[0]]
         let firstMs = timeAxis.milliseconds(atTick: first.position)
         let lead = Double(first.pitchPoints.first?.x ?? 0).clamped(to: -maximumLeadMs...0)
@@ -51,7 +52,23 @@ public struct PitchLine: Hashable, Sendable {
         guard timeAxis.milliseconds(atTick: end) - firstMs <= maximumLengthMs else { return nil }
         let count = (end - start) / PitchCurve.interval + 1
         guard count <= maximumCount else { return nil }
-        let cents = PitchCurve.sample(notes, indices: indices, start: start, count: count, timeAxis: timeAxis)
+        let cents = PitchCurve.sample(notes, indices: indices, start: start, count: count, timeAxis: timeAxis, deviation: deviation)
         return PitchLine(start: start, tones: cents.map { $0 / 100 })
+    }
+}
+
+extension [PitchLine] {
+    /// In semitones. Between lines that of the next one's start, and after them that of the last one's end.
+    public func tone(at tick: Int) -> Float? {
+        var low = 0, high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if self[middle].end < tick { low = middle + 1 } else { high = middle }
+        }
+        guard low < count else { return last?.tones.last }
+        let line = self[low]
+        let (index, rest) = Swift.max(0, tick - line.start).quotientAndRemainder(dividingBy: PitchLine.interval)
+        guard rest > 0, index + 1 < line.tones.count else { return line.tones[Swift.min(index, line.tones.count - 1)] }
+        return line.tones[index] + (line.tones[index + 1] - line.tones[index]) * Float(rest) / Float(PitchLine.interval)
     }
 }

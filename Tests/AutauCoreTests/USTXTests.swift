@@ -197,10 +197,35 @@ struct USTXTests {
         #expect(song.parts[0].notes.map(\.lyric) == ["+"])
     }
 
+    @Test func readsThePitchOfAllParts() throws {
+        let text = """
+        ustx_version: "0.7"
+        voice_parts:
+        - track_no: 0
+          position: 480
+          notes:
+          - {position: 0, duration: 480, tone: 60, lyric: a}
+          curves:
+          - xs: [0, 100]
+            ys: [0, 40]
+            abbr: pitd
+        - track_no: 0
+          position: 1920
+          notes:
+          - {position: 0, duration: 480, tone: 60, lyric: a}
+          curves:
+          - xs: [10, 20]
+            ys: [-30, 0]
+            abbr: pitd
+        """
+        let curve = try USTX.parse(Data(text.utf8)).parts[0].pitchDeviation
+        #expect([480, 530, 580, 581, 1000, 1929, 1930, 1935, 1940].map(curve.value) == [0, 20, 40, 0, 0, 0, -30, -15, 0])
+    }
+
     @Test func saysWhatIsLeftOut() throws {
         let start = "ustx_version: \"0.7\"\nvoice_parts:\n- track_no: 0\n"
         func omissions(_ rest: String) throws -> Set<SongFile.Omission> { try USTX.parse(Data((start + rest).utf8)).omissions }
-        #expect(try omissions("  curves:\n  - xs: [0, 5]\n    ys: [0, 20]\n    abbr: pitd\n  - xs: [0]\n    ys: [3]\n    abbr: dyn") == [.pitchCurve, .otherCurves])
+        #expect(try omissions("  curves:\n  - xs: [0, 5]\n    ys: [0, 20]\n    abbr: pitd\n  - xs: [0]\n    ys: [3]\n    abbr: dyn") == [.otherCurves])
         #expect(try omissions("  curves:\n  - xs: [0]\n    ys: [0]\n    abbr: pitd").isEmpty)
         #expect(try omissions("  notes:\n  - lyric: a\n    phoneme_expressions:\n    - {index: 0, abbr: clr, value: 2}\n    phoneme_overrides:\n    - index: 0\n      offset: 5")
             == [.voiceColor, .phonemeTiming])

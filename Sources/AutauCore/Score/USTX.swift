@@ -24,13 +24,22 @@ enum USTX {
 
         var omissions: Set<SongFile.Omission> = []
         var notes: [Int: [Note]] = [:]
+        var drawn: [Int: [PitchDeviation.Point]] = [:]
         for part in project["voice_parts"]?.items ?? [] {
             let start = part["position"]?.integer ?? 0
             for item in part["notes"]?.items ?? [] {
                 notes[part["track_no"]?.integer ?? 0, default: []].append(note(from: item, start: start, isOld: isBefore(5), omissions: &omissions))
             }
             for curve in part["curves"]?.items ?? [] where curve["ys"]?.items.contains(where: { $0.number ?? 0 != 0 }) == true {
-                omissions.insert(curve["abbr"]?.text == "pitd" ? .pitchCurve : .otherCurves)
+                guard curve["abbr"]?.text == "pitd" else {
+                    omissions.insert(.otherCurves)
+                    continue
+                }
+                let points = zip(curve["xs"]?.items ?? [], curve["ys"]?.items ?? []).map { x, y in
+                    PitchDeviation.Point(tick: start + (x.integer ?? 0), cents: y.integer ?? 0)
+                }
+                // Ends each part's curve before that of the next one.
+                drawn[part["track_no"]?.integer ?? 0, default: []] += PitchDeviation(points).points
             }
         }
 
@@ -40,7 +49,7 @@ enum USTX {
         let parts = notes.sorted { $0.key < $1.key }.map { number, trackNotes in
             let track = tracks.indices.contains(number) ? tracks[number] : .null
             var score = Score(name: notes.count == 1 ? name : track["track_name"]?.text ?? "", tempos: tempos,
-                              notes: trackNotes.sorted { $0.position < $1.position })
+                              notes: trackNotes.sorted { $0.position < $1.position }, pitchDeviation: PitchDeviation(drawn[number] ?? []))
             let ofTrack = (track["track_expressions"]?.items ?? []).compactMap { item in item["abbr"]?.text.map { ($0, item) } }
             for (abbreviation, descriptor) in (project["expressions"]?.entries ?? [:]).map({ ($0.key, $0.value) }) + ofTrack {
                 guard let expression = expressions[abbreviation],

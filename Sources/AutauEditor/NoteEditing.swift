@@ -3,7 +3,12 @@ import Foundation
 
 /// What a touch on the piano roll does.
 enum EditorTool: CaseIterable, Sendable {
-    case select, draw, range
+    case select, draw, range, pitchPoint, drawPitch
+}
+
+/// What the tool for drawing pitch does.
+enum PitchPen: CaseIterable, Sendable {
+    case draw, reset
 }
 
 /// The grid that notes keep to when they are drawn, moved and resized.
@@ -47,6 +52,9 @@ struct EditorSettings: Equatable {
     var step = GridStep.eighth
     /// Of notes that are drawn with a tap.
     var noteLength = 480
+    var pitchPen = PitchPen.draw
+    /// Whether a drawn pitch is all there is, instead of having the vibrato on top.
+    var overwritesPitch = false
     static let lyric = "あ"
 }
 
@@ -54,6 +62,7 @@ struct EditorSettings: Equatable {
 struct EditorContent: Equatable {
     var score: Score
     var selection: IndexSet = []
+    var pitchPoint: PitchPointIndex?
 }
 
 /// What a tap comes to.
@@ -95,6 +104,7 @@ extension EditorContent {
 
     mutating func deleteSelection() {
         score.removeNotes(at: selection)
+        pitchPoint = nil
         selection = []
     }
 
@@ -121,6 +131,7 @@ extension EditorContent {
         let all = score.notes.map { ($0, false) } + pasted.map { ($0, true) }
         let sorted = all.sorted { $0.0.position < $1.0.position }
         score.notes = sorted.map(\.0)
+        pitchPoint = nil
         selection = IndexSet(sorted.indices.filter { sorted[$0].1 })
     }
 

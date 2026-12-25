@@ -11,7 +11,7 @@ struct DamagedSongTests {
             Note(position: 0, duration: 480, tone: 60, lyric: "あ", vibrato: .usual),
             Note(position: 480, duration: 480, tone: 62, lyric: "か", expressions: [.gender: 20]),
             Note(position: 1440, duration: 240, tone: 64, lyric: "+"),
-        ], defaultExpressions: [.volume: 90])
+        ], defaultExpressions: [.volume: 90], pitchDeviation: PitchDeviation([.init(tick: 100, cents: 30), .init(tick: 200, cents: 0)]))
         return document
     }()
 
@@ -24,6 +24,11 @@ struct DamagedSongTests {
         var content = EditorContent(score: score, selection: IndexSet(score.notes.indices.prefix(2)))
         let layout = PianoRollLayout()
         _ = content.tapped(at: CGPoint(x: 100, y: 100), layout: layout, settings: EditorSettings(tool: .draw))
+        let bend = score.pitchPointPlaces(timeAxis: axis).joined().first.map(layout.position) ?? .zero
+        _ = content.tappedPitch(at: bend, layout: layout, timeAxis: axis)
+        _ = PitchPointDrag(from: bend, content: content, layout: layout, timeAxis: axis)?.content(at: CGPoint(x: 300, y: 200))
+        var stroke = PitchStroke(from: CGPoint(x: 10, y: 1000), content: content, layout: layout, settings: EditorSettings(tool: .drawPitch))
+        _ = stroke.content(at: CGPoint(x: 90, y: 1100))
         content.paste(content.copied, at: 480)
         content.set(10, for: .breath)
         content.score.moveNotes(at: content.selection, ticks: 240, tones: 1)

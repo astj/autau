@@ -12,17 +12,11 @@ struct EditorTools: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                Picker("ツール", selection: $model.settings.tool) {
-                    ForEach(EditorTool.allCases, id: \.self) { tool in
-                        Label(tool.title, systemImage: tool.image).tag(tool)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                menu("Quantize", "音符の位置と長さをそろえる細かさ", selection: $model.settings.step, values: GridStep.allCases, title: \.title)
-                menu("Length", "ペンツールで書く音符の長さ", selection: $model.settings.noteLength, values: Self.lengths.map(\.ticks)) { ticks in
-                    Self.lengths.first { $0.ticks == ticks }?.title ?? ""
+                tools
+                switch model.settings.tool {
+                case .select, .draw, .range: noteSettings
+                case .pitchPoint: pitchPointSettings
+                case .drawPitch: pitchPenSettings
                 }
                 Divider().frame(height: 20)
                 button("歌詞", "character.cursor.ibeam") { model.beginLyric(at: model.selection.first!) }
@@ -38,14 +32,97 @@ struct EditorTools: View {
                 button("再生位置に貼り付け", "doc.on.clipboard") { model.paste() }
                     .keyboardShortcut(shortcut("v"))
                     .disabled(model.clipboard.isEmpty)
-                button("削除", "trash") { model.change { $0.deleteSelection() } }
+                // With a pitch point selected, not the note that it belongs to.
+                button("削除", "trash") { model.change { $0.pitchPoint == nil ? $0.deleteSelection() : $0.deletePitchPoint() } }
                     .keyboardShortcut(shortcut(.delete, modifiers: []))
-                    .disabled(model.selection.isEmpty)
+                    .disabled(model.pitchPoint == nil ? model.selection.isEmpty : !model.content.canDeletePitchPoint)
             }
             .buttonStyle(.bordered)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
         }
+    }
+
+    /// Each as wide as its name, where a picker would make all as wide as the longest.
+    private var tools: some View {
+        HStack(spacing: 2) {
+            ForEach(EditorTool.allCases, id: \.self) { tool in
+                let isSelected = model.settings.tool == tool
+                Button { model.settings.tool = tool } label: {
+                    Text(tool.shortTitle)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundColor(isSelected ? .white : .primary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(tool.title)
+                .accessibilityLabel(tool.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.15)))
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var noteSettings: some View {
+        menu("Quantize", "音符の位置と長さをそろえる細かさ", selection: $model.settings.step, values: GridStep.allCases, title: \.title)
+        menu("Length", "ペンツールで書く音符の長さ", selection: $model.settings.noteLength, values: Self.lengths.map(\.ticks)) { ticks in
+            Self.lengths.first { $0.ticks == ticks }?.title ?? ""
+        }
+    }
+
+    @ViewBuilder
+    private var pitchPointSettings: some View {
+        let content = model.content
+        ToolHelp(title: EditorTool.pitchPoint.title, text: """
+            赤い線の上の丸がピッチポイントです。ドラッグすると動きます。
+            丸と丸の間をタップすると、ポイントが増えます。
+            最後のポイントは、音符の高さのまま左右にだけ動きます。右へ広げると、その間にポイントを足せます。
+            """)
+        menu("カーブ形状", "選んだポイントから次のポイントまでの、線の曲がり方",
+             selection: Binding(get: { content.selectedPitchPoint?.shape ?? .sineInOut }, set: { shape in model.change { $0.setPitchShape(shape) } }),
+             values: [.sineInOut, .linear, .sineIn, .sineOut], title: \.title)
+            .disabled(content.selectedPitchPoint == nil)
+        button("点を削除", "minus.circle") { model.change { $0.deletePitchPoint() } }
+            .disabled(!content.canDeletePitchPoint)
+        toggle("前の音符にスナップ", "音符のピッチを、前の音符の高さから始めます。",
+               isOn: Binding(get: { content.snapsPitch ?? true }, set: { snaps in model.change { $0.setSnapsPitch(snaps) } }))
+            .disabled(content.snapsPitch == nil)
+        Button("ピッチベンドをリセット") { model.change { $0.resetPitchBends() } }
+            .help("選んだ音符のピッチポイントを、最初の形に戻します。")
+            .disabled(content.selection.isEmpty)
+    }
+
+    @ViewBuilder
+    private var pitchPenSettings: some View {
+        ToolHelp(title: EditorTool.drawPitch.title, text: """
+            なぞったとおりにピッチを描きます。描いた分は、音符のピッチに足す曲線（PITD）になります。
+            「リセット」に切り替えてなぞると、そこに描いた分が消えます。
+            音符を動かしても、描いた曲線は元の場所に残ります。
+            2 本指で、スクロールと拡大ができます。
+            ピッチ上書きモードがオフのときは、描いた線を中心にビブラートがかかります。オンのときは、描いた線のとおりになります。
+            """)
+        Picker("ピッチ描画ツールの動作", selection: $model.settings.pitchPen) {
+            Text("描画").tag(PitchPen.draw)
+            Text("リセット").tag(PitchPen.reset)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        toggle("ピッチ上書きモード", "ビブラートも含めて、描いた線のとおりのピッチにします。", isOn: $model.settings.overwritesPitch)
+    }
+
+    private func toggle(_ title: String, _ explanation: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .toggleStyle(.button)
+            .fixedSize()
+            .help(explanation)
+            .accessibilityHint(explanation)
     }
 
     private static let lengths: [(ticks: Int, title: String)] = [
@@ -88,14 +165,44 @@ private extension EditorTool {
         case .select: "選択ツール"
         case .draw: "ペンツール"
         case .range: "範囲選択"
+        case .pitchPoint: "ピッチポイントツール"
+        case .drawPitch: "ピッチ描画ツール"
         }
     }
 
-    var image: String {
+    /// Among other tools.
+    var shortTitle: String { title.replacingOccurrences(of: "ツール", with: "") }
+}
+
+/// How a tool works, for where nothing shows on hovering.
+private struct ToolHelp: View {
+    var title: String
+    var text: String
+    @State private var isShown = false
+
+    var body: some View {
+        Button { isShown = true } label: { Image(systemName: "questionmark.circle") }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("\(title)の説明")
+            .help(text)
+            .popover(isPresented: $isShown) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title).font(.headline)
+                    Text(text).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(width: 380, alignment: .leading)
+                .padding()
+            }
+    }
+}
+
+private extension PitchPoint.Shape {
+    var title: String {
         switch self {
-        case .select: "cursorarrow"
-        case .draw: "pencil"
-        case .range: "rectangle.dashed"
+        case .sineInOut: "イーズイン/アウト"
+        case .linear: "直線"
+        case .sineIn: "イーズイン"
+        case .sineOut: "イーズアウト"
         }
     }
 }

@@ -14,7 +14,7 @@ public enum SongFile {
 
     /// What a file sets that has no place in a score.
     public enum Omission: CaseIterable, Sendable {
-        case pitchCurve, otherCurves, voiceColor, phonemeTiming
+        case otherCurves, voiceColor, phonemeTiming
     }
 
     public static func load(contentsOf url: URL) throws -> Song {
