@@ -118,6 +118,15 @@ struct DamagedFileTests {
         }
     }
 
+    @Test func damagedZip() {
+        var random = Random(state: 2)
+        let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 40
+        for _ in 0..<count * 50 {
+            guard let archive = try? ZipArchive(damage(ZipTests.sample, header: 30, &random)) else { continue }
+            for entry in archive.entries { _ = try? archive.contents(of: entry) }
+        }
+    }
+
     private struct Random: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

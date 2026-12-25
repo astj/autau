@@ -1,0 +1,56 @@
+import AutauCore
+import Foundation
+import Testing
+@testable import AutauEditor
+
+/// Saved songs are files that anyone may have changed.
+struct DamagedSongTests {
+    private static let song: Instrument.Document = {
+        var document = Instrument.Document()
+        document.score = Score(tempos: [.init(position: 0, bpm: 120), .init(position: 960, bpm: 90)], notes: [
+            Note(position: 0, duration: 480, tone: 60, lyric: "あ", vibrato: .usual),
+            Note(position: 480, duration: 480, tone: 62, lyric: "か", expressions: [.gender: 20]),
+            Note(position: 1440, duration: 240, tone: 64, lyric: "+"),
+        ], defaultExpressions: [.volume: 90])
+        return document
+    }()
+
+    /// What the window does with a song.
+    private func use(_ document: Instrument.Document) throws {
+        let score = document.score
+        let axis = TimeAxis(tempos: score.tempos)
+        _ = axis.milliseconds(atTick: PianoRollLayout.end(of: score))
+        _ = PitchLine.lines(of: score)
+        var content = EditorContent(score: score, selection: IndexSet(score.notes.indices.prefix(2)))
+        let layout = PianoRollLayout()
+        _ = content.tapped(at: CGPoint(x: 100, y: 100), layout: layout, settings: EditorSettings(tool: .draw))
+        content.paste(content.copied, at: 480)
+        content.set(10, for: .breath)
+        content.score.moveNotes(at: content.selection, ticks: 240, tones: 1)
+        content.score.setTempo(100, at: 0)
+        _ = try Instrument.savedState(of: document)
+    }
+
+    @Test func damaged() throws {
+        let text = String(decoding: try Instrument.savedState(of: Self.song), as: UTF8.self)
+        try use(try Instrument.document(fromSavedState: Data(text.utf8)))
+        let ranges = text.ranges(of: /-?[0-9.]+/)
+        for range in ranges {
+            for number in ["0", "-1", "1e-30", "1e30", "-1e30", "1e308", "9223372036854775807", "-9223372036854775808", "2147483647", "100000", "0.5"] {
+                guard let document = try? Instrument.document(fromSavedState: Data(text.replacingCharacters(in: range, with: number).utf8)) else { continue }
+                try use(document)
+            }
+        }
+    }
+
+    @Test func outOfOrder() throws {
+        var document = Self.song
+        document.score.notes.reverse()
+        document.score.tempos.reverse()
+        let read = try Instrument.document(fromSavedState: Instrument.savedState(of: document))
+        #expect(read.score.notes.map(\.position) == [0, 480, 1440])
+        #expect(read.score.tempos.map(\.position) == [0, 960])
+        document.score.tempos = []
+        #expect(try Instrument.document(fromSavedState: Instrument.savedState(of: document)).score.tempos == [.init(position: 0, bpm: 120)])
+    }
+}

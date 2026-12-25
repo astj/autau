@@ -24,7 +24,7 @@ public struct Score: Codable, Hashable, Sendable {
         note.expressions[expression] ?? defaultExpressions[expression] ?? expression.defaultValue
     }
 
-    /// With numbers that arithmetic can take, whatever a file said. Songs do not come near the limits.
+    /// In order and with numbers that arithmetic can take, whatever a file said. Songs do not come near the limits.
     public var limited: Score {
         func limited(_ expressions: [NoteExpression: Float]) -> [NoteExpression: Float] {
             expressions.reduce(into: [:]) { $0[$1.key] = $1.value.clamped(to: $1.key.range) }
@@ -44,6 +44,14 @@ public struct Score: Codable, Hashable, Sendable {
             score.notes[i].vibrato = Vibrato(length: vibrato.length, period: vibrato.period, depth: vibrato.depth, fadeIn: vibrato.fadeIn,
                                              fadeOut: vibrato.fadeOut, shift: vibrato.shift, drift: vibrato.drift)
             score.notes[i].expressions = limited(note.expressions)
+        }
+        // Sorting is stable.
+        score.notes.sort { $0.position < $1.position }
+        // One tempo at each place, the last one given for it, and always one at the start.
+        score.tempos = [TempoChange(position: 0, bpm: 120)]
+        for tempo in tempos.sorted(by: { $0.position < $1.position }) where tempo.position >= 0 && tempo.bpm.isFinite && tempo.bpm > 0 {
+            if score.tempos.last?.position == tempo.position { score.tempos.removeLast() }
+            score.tempos.append(tempo)
         }
         return score
     }

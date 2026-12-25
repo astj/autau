@@ -60,6 +60,12 @@ struct ZipTests {
         return data + Data(comment.utf8)
     }
 
+    /// For damaging: one file of each kind.
+    static let sample = zip([
+        File(name: Data("a.txt".utf8), body: compressed[0], contents: Data(text.utf8), method: 8),
+        File(name: Data("c.txt".utf8), body: compressed[1], contents: Data(text.utf8), method: 8), stored("b", Data([1, 2])),
+    ])
+
     @Test func inflates() throws {
         for data in Self.compressed {
             #expect(try Inflate.inflate(data, size: 1760) == [UInt8](Self.text.utf8))
@@ -92,8 +98,8 @@ struct ZipTests {
     }
 
     @Test func survivesDamage() throws {
-        let zip = Self.zip([File(name: Data("a.txt".utf8), body: Self.compressed[0], contents: Data(Self.text.utf8), method: 8), Self.stored("b", Data([1, 2]))])
-        #expect(try ZipArchive(zip).entries.map { try ZipArchive(zip).contents(of: $0).count } == [1760, 2])
+        let zip = Self.sample
+        #expect(try ZipArchive(zip).entries.map { try ZipArchive(zip).contents(of: $0).count } == [1760, 1760, 2])
         for index in zip.indices {
             for value: UInt8 in [0, 1, 0x7F, 0xFF] {
                 var damaged = zip

@@ -271,13 +271,14 @@ private struct SettingsView: View {
 private struct TempoRow: View {
     @ObservedObject var model: EditorModel
     var tempo: TempoChange
-    @State private var text = ""
+    /// What is being typed. Submitting and losing the focus both take it, so the first of them clears it.
+    @State private var typed: String?
     @FocusState private var isTyping: Bool
 
     var body: some View {
         HStack {
             Text(tempo.position == 0 ? "曲の始め" : Self.place(tempo.position)).frame(width: 110, alignment: .leading)
-            TextField("テンポ", text: $text)
+            TextField("テンポ", text: Binding(get: { typed ?? Self.text(tempo.bpm) }, set: { typed = $0 }))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 90)
                 #if os(iOS)
@@ -292,15 +293,15 @@ private struct TempoRow: View {
                     .accessibilityLabel("このテンポを消す")
             }
         }
-        .onAppear { show() }
-        .onChange(of: tempo.bpm) { _ in show() }
     }
 
-    private func show() { text = String(format: "%.2f", tempo.bpm) }
+    private static func text(_ bpm: Double) -> String { String(format: "%.2f", bpm) }
 
     private func set() {
-        guard let bpm = Double(text), bpm.isFinite, text != String(format: "%.2f", tempo.bpm),
-              model.document.score.tempos.contains(tempo) else { return show() }
+        guard let typed else { return }
+        self.typed = nil
+        guard let bpm = Double(typed), let old = model.document.score.tempos.first(where: { $0.position == tempo.position }),
+              typed != Self.text(old.bpm) else { return }
         model.edit { $0.setTempo(bpm, at: tempo.position) }
     }
 
