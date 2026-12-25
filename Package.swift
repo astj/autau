@@ -43,7 +43,7 @@ let package = Package(
             ]
         ),
         .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
-        .target(name: "AutauPlugin", dependencies: ["AutauCore", "CAudioUnit"]),
+        .target(name: "AutauPlugin", dependencies: ["AutauCore", "CAppleAudio", "CAudioUnit"]),
         .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.
         .target(name: "AutauTestKit", dependencies: ["AutauCore"]),

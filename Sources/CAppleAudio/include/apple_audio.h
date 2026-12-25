@@ -7,6 +7,10 @@
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
+#ifdef __OBJC__
+// For Swift, which does not get it with the frameworks.
+#include <AudioUnit/AUCocoaUIView.h>
+#endif
 
 #else
 

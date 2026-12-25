@@ -1,8 +1,8 @@
 #if os(macOS)
 import AppKit
 import AudioToolbox
-import AudioUnit
 import AutauCore
+import CAppleAudio
 import CAudioUnit
 import CRenderKernel
 import SwiftUI

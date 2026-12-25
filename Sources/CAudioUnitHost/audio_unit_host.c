@@ -124,7 +124,7 @@ auh_host *auh_open(auh_factory factory, double sample_rate, uint32_t max_frames)
   callbacks.beatAndTempoProc = beat_and_tempo;
   callbacks.transportStateProc2 = transport_state;
   AudioComponentPlugInInterface *p = host->plugin;
-  if (p->Open(p, NULL) || set(p, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format) ||
+  if (p->Open(p, (AudioComponentInstance)p) || set(p, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format) ||
       set(p, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &max_frames, sizeof max_frames) ||
       set(p, kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0, &callbacks, sizeof callbacks) ||
       listen(p, kAudioUnitProperty_ClassInfo, count_change, host) || initialize(p)) {
@@ -464,7 +464,7 @@ char *auh_check(auh_factory factory) {
   AudioComponentPlugInInterface *p = factory(&kDescription);
   CHECK(p != NULL);
   if (!p) return report->text;
-  CHECK_STATUS(p->Open(p, NULL), noErr);
+  CHECK_STATUS(p->Open(p, (AudioComponentInstance)p), noErr);
   check_properties(p, report);
   check_formats(p, report);
   check_rendering(p, report);

@@ -1,7 +1,11 @@
 // Opens the installed plugin like a host, asks for its view and saves a picture of it as .build/view.png.
 import AppKit
 import AudioToolbox
-import AudioUnit
+
+/// Apple's `AUCocoaUIBase`, which scripts cannot import.
+@objc protocol ViewMaking {
+    @objc(uiViewForAudioUnit:withSize:) func makeView(for unit: AudioUnit, size: NSSize) -> NSView?
+}
 
 func check(_ status: OSStatus, _ what: String) {
     guard status == noErr else { fatalError("\(what): \(status)") }
@@ -25,7 +29,8 @@ let url = info.pointee.mCocoaAUViewBundleLocation.takeRetainedValue() as URL
 let name = info.pointee.mCocoaAUViewClass.takeRetainedValue() as String
 print("view:", name, "in", url.path)
 guard let bundle = Bundle(url: url), bundle.load(), let type = bundle.classNamed(name) as? NSObject.Type,
-      let factory = type.init() as? AUCocoaUIBase, let view = factory.uiView(forAudioUnit: unit, with: NSSize(width: 480, height: 300))
+      let hostProtocol = NSProtocolFromString("AUCocoaUIBase"), type.conforms(to: hostProtocol),
+      let view = unsafeBitCast(type.init(), to: ViewMaking.self).makeView(for: unit, size: NSSize(width: 480, height: 300))
 else { fatalError("no view") }
 
 let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -35,6 +40,6 @@ RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
 print("size:", view.frame.size)
 let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
 view.cacheDisplay(in: view.bounds, to: picture)
-try picture.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/view.png"))
+try picture.representation(using: NSBitmapImageRep.FileType.png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/view.png"))
 window.contentView = nil
 check(AudioComponentInstanceDispose(unit), "close")
