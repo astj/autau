@@ -35,6 +35,8 @@ else { fatalError("no view") }
 
 let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
 window.contentView = view
+// The picture has no background, which hides the white text of dark mode.
+window.appearance = NSAppearance(named: .aqua)
 window.orderFrontRegardless()
 RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
 print("size:", view.frame.size)
