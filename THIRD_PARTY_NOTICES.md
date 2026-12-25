@@ -6,7 +6,7 @@ autau itself is MIT licensed (see [LICENSE](LICENSE)). It includes, or is derive
 
 <https://github.com/openutau/OpenUtau>, commit `edd6c4a`
 
-`Sources/AutauCore` contains Swift ports of parts of `OpenUtau.Core`, including the Classic worldline resampler and the simple and convergence wavtools.
+`Sources/AutauCore` contains Swift ports of parts of `OpenUtau.Core`, including the Classic worldline resampler and the simple, convergence, and coalesce wavtools.
 
 ```
 The MIT License (MIT)

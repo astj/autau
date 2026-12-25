@@ -1,6 +1,6 @@
 # 正解データの生成
 
-テスト用の曲を OpenUtau 本体に合成させ、途中の値（音符の配置、音素のタイミング、ピッチ曲線、合成への引数）と波形を書き出します。autau のテストはこれと比較します。各フレーズの波形は WORLDLINE-R が `phraseNNN.f32`、Classic（worldline + simple）が `classicNNN.f32`、Classic（worldline + convergence）が `convergenceNNN.f32` です。
+テスト用の曲を OpenUtau 本体に合成させ、途中の値（音符の配置、音素のタイミング、ピッチ曲線、合成への引数）と波形を書き出します。autau のテストはこれと比較します。各フレーズの波形は WORLDLINE-R が `phraseNNN.f32`、Classic（worldline + simple）が `classicNNN.f32`、Classic（worldline + convergence）が `convergenceNNN.f32`、Classic（worldline + coalesce）が `coalesceNNN.f32` です。
 
 .NET 10 SDK と、OpenUtau のソース（確認済みのコミットは `edd6c4a`）が必要です。
 

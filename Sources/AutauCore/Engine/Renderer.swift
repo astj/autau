@@ -12,6 +12,7 @@ public final class Renderer: Sendable {
     public enum Wavtool: Sendable {
         case simple
         case convergence
+        case coalesce
     }
 
     public enum Engine: Sendable, Equatable {
@@ -59,16 +60,22 @@ public final class Renderer: Sendable {
             }
             let (features, voice) = Worldline.blend(segments, f0: phrase.f0)
             samples = Worldline.synthesize(features, voice: voice)
-        case .classic:
+        case .classic(let wavtool):
             var output: [Float] = []
             var alignment = PhaseAlignment()
+            var coalesce = Coalesce()
             for segment in phrase.segments {
                 guard let item = segment.classic, item.engine == engine else { throw Failure.incompatiblePhrase }
                 let audio = try resamples.value(for: item.resampleKey(for: segment)) {
                     try withSource(segment) { try item.resample(segment, source: $0, cache: analyses) }
                 }
-                item.mix(audio, alignment: &alignment, into: &output)
+                if wavtool == .coalesce {
+                    coalesce.mix(audio, item: item, into: &output)
+                } else {
+                    item.mix(audio, alignment: &alignment, into: &output)
+                }
             }
+            if wavtool == .coalesce { Coalesce.softClip(&output) }
             samples = output
         }
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
