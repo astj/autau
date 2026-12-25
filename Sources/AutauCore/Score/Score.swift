@@ -25,7 +25,7 @@ public struct Score: Codable, Hashable, Sendable {
     }
 
     /// With numbers that arithmetic can take, whatever a file said. Songs do not come near the limits.
-    var limited: Score {
+    public var limited: Score {
         func limited(_ expressions: [NoteExpression: Float]) -> [NoteExpression: Float] {
             expressions.reduce(into: [:]) { $0[$1.key] = $1.value.clamped(to: $1.key.range) }
         }

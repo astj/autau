@@ -183,9 +183,11 @@ public final class Instrument: @unchecked Sendable {
         guard try JSONDecoder().decode(Header.self, from: data).version <= SavedState.currentVersion else {
             throw RestoreError.tooNew
         }
-        let document = try JSONDecoder().decode(SavedState.self, from: data).document
+        var document = try JSONDecoder().decode(SavedState.self, from: data).document
+        document.score = document.score.limited
+        let restored = document
         apply {
-            $0 = document
+            $0 = restored
             undoStack = []
             redoStack = []
         }

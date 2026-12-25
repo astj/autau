@@ -57,7 +57,7 @@ extension Score {
 
     /// Splits lyrics as people write them: kana by kana, without punctuation, where "ー" continues the note before.
     /// Latin letters stay together up to a space.
-    static func syllables(of text: String) -> [String] {
+    public static func syllables(of text: String) -> [String] {
         var syllables: [String] = []
         for word in text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace) {
             var previous: Character?

@@ -21,7 +21,7 @@ final class ViewFactory: NSObject, AUCocoaUIBase {
         let instrument = Unmanaged<Instrument>.fromOpaque(core).takeUnretainedValue()
         // Hosts call this on the main thread.
         return MainActor.assumeIsolated {
-            let view = NSHostingView(rootView: EditorView(instrument: instrument))
+            let view = NSHostingView(rootView: EditorView(model: EditorModel(instrument: instrument)))
             view.frame = NSRect(x: 0, y: 0, width: 960, height: 560)
             return view
         }

@@ -7,15 +7,14 @@ import UniformTypeIdentifiers
 public struct EditorView: View {
     private enum Picker { case voicebank, song }
 
-    @StateObject private var model: EditorModel
+    @ObservedObject private var model: EditorModel
     @State private var layout = PianoRollLayout()
     @State private var isPicking = false
     @State private var picker = Picker.song
     @State private var isShowingSettings = false
 
-    /// - Parameter player: where no host plays the song.
-    public init(instrument: Instrument, player: (any EditorPlayer)? = nil) {
-        _model = StateObject(wrappedValue: EditorModel(instrument: instrument, player: player))
+    public init(model: EditorModel) {
+        self.model = model
     }
 
     public var body: some View {
@@ -24,14 +23,19 @@ public struct EditorView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             Divider()
+            EditorTools(model: model, isTyping: isShowingSettings)
+            Divider()
             PianoRollView(model: model, layout: $layout)
-                .overlay { if model.document.score.notes.isEmpty { emptySong } }
+                .overlay { if model.document.score.notes.isEmpty, model.settings.tool != .draw { emptySong } }
             Divider()
             statusBar
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
         }
+        #if os(macOS)
+        // On an iPad the keyboard leaves less.
         .frame(minWidth: 560, minHeight: 360)
+        #endif
         .task {
             while !Task.isCancelled {
                 model.refresh()
@@ -66,7 +70,7 @@ public struct EditorView: View {
                     Image(systemName: model.status.isPlaying ? "stop.fill" : "play.fill").frame(width: 20)
                 }
                 // Not while typing, where the space bar converts to kanji.
-                .keyboardShortcut(isShowingSettings ? nil : KeyboardShortcut(.space, modifiers: []))
+                .keyboardShortcut(isShowingSettings || model.lyricIndex != nil ? nil : KeyboardShortcut(.space, modifiers: []))
                 .disabled(model.document.score.notes.isEmpty)
                 .accessibilityLabel(model.status.isPlaying ? "停止" : "再生")
             }
@@ -79,8 +83,8 @@ public struct EditorView: View {
             }
             .accessibilityLabel("UST か MIDI を開く")
             Spacer(minLength: 0)
-            button("元に戻す", "arrow.uturn.backward") { model.undo() }.disabled(!model.status.canUndo)
-            button("やり直す", "arrow.uturn.forward") { model.redo() }.disabled(!model.status.canRedo)
+            button("元に戻す", "arrow.uturn.backward") { model.undo() }.keyboardShortcut("z").disabled(!model.status.canUndo)
+            button("やり直す", "arrow.uturn.forward") { model.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.status.canRedo)
             button("縮小", "minus.magnifyingglass") { layout.pointsPerQuarter /= 1.5 }
             button("拡大", "plus.magnifyingglass") { layout.pointsPerQuarter *= 1.5 }
             button("設定", "slider.horizontal.3") { isShowingSettings = true }
@@ -98,6 +102,7 @@ public struct EditorView: View {
     private var emptySong: some View {
         VStack(spacing: 10) {
             Text("曲がありません").font(.headline)
+            Button("鉛筆で書く") { model.settings.tool = .draw }
             Button("UST / MIDI を開く…") { pick(.song) }
         }
         .padding(20)

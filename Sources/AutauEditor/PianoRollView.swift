@@ -21,6 +21,10 @@ struct PianoRollView: View {
     @State private var scrollCount = 0
     /// The width of a quarter when a pinch began.
     @State private var pinchStart: CGFloat?
+    /// The drag that goes on, and the rectangle it selects notes with.
+    @State private var drag: NoteDrag?
+    @State private var range: CGRect?
+    @FocusState private var isTyping: Bool
     /// The song that was scrolled to when it was opened.
     @State private var shownSong: String?
 
@@ -33,6 +37,8 @@ struct PianoRollView: View {
                     playhead(at: model.playhead, grid: grid)
                 }
                 scrollView
+                keyboard
+                lyricField(grid: grid)
                 ruler.frame(height: Self.rulerHeight)
             }
             .onAppear { showSong(grid: grid) }
@@ -73,6 +79,8 @@ struct PianoRollView: View {
                         Color.clear.frame(width: 1, height: 1).id("target")
                             .padding(.leading, target.x).padding(.top, target.y)
                     }
+                    .gesture(SpatialTapGesture().onEnded { model.tap(at: position($0.location), layout: layout) })
+                    .overlay { noteGestures }
                     .onGeometryChange(for: CGPoint.self) { geometry in
                         geometry.frame(in: .named(Self.space)).origin
                     } action: { origin in
@@ -92,6 +100,120 @@ struct PianoRollView: View {
                 layout.pointsPerQuarter = start * scale
             }
             .onEnded { _ in pinchStart = nil })
+    }
+
+    /// From the corner of what scrolls to that of the grid.
+    private func position(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - Self.keyboardWidth, y: point.y - Self.rulerHeight)
+    }
+
+    /// Takes the touches that are not for scrolling: those on notes, and with the range tool all of them. A mouse does
+    /// not scroll, so there it is always all.
+    private var noteGestures: some View {
+        Color.clear
+            .contentShape(GestureArea(isEverywhere: takesAllTouches, notes: model.document.score.notes, layout: layout,
+                                      origin: CGPoint(x: Self.keyboardWidth, y: Self.rulerHeight)))
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard drag != nil || hypot(value.translation.width, value.translation.height) >= NoteDrag.minimumDistance else { return }
+                    if drag == nil {
+                        model.endLyric()
+                        drag = NoteDrag(from: position(value.startLocation), content: model.content, layout: layout, settings: model.settings)
+                    }
+                    model.show(drag!.content(at: position(value.location)))
+                    range = drag!.range(to: position(value.location))
+                }
+                .onEnded { value in
+                    if let drag {
+                        model.endDrag(drag.content(at: position(value.location)))
+                    } else {
+                        model.tap(at: position(value.startLocation), layout: layout)
+                    }
+                    drag = nil
+                    range = nil
+                })
+    }
+
+    private var takesAllTouches: Bool {
+        #if os(macOS)
+        true
+        #else
+        model.settings.tool == .range
+        #endif
+    }
+
+    private struct GestureArea: Shape {
+        var isEverywhere: Bool
+        var notes: [Note]
+        var layout: PianoRollLayout
+        var origin: CGPoint
+
+        func path(in rect: CGRect) -> Path {
+            if isEverywhere { return Path(rect) }
+            var path = Path()
+            for note in notes {
+                var frame = layout.frame(of: note)
+                frame.size.width += PianoRollLayout.endMargin
+                path.addRect(frame.offsetBy(dx: origin.x, dy: origin.y).intersection(rect))
+            }
+            return path
+        }
+    }
+
+    /// Keeps touches on the keyboard from the notes that are scrolled under it.
+    private var keyboard: some View {
+        Color.clear.contentShape(Rectangle()).frame(width: Self.keyboardWidth).onTapGesture {}
+    }
+
+    // MARK: Lyrics
+
+    @ViewBuilder
+    private func lyricField(grid: CGSize) -> some View {
+        if let index = model.lyricIndex, model.document.score.notes.indices.contains(index) {
+            let frame = layout.frame(of: model.document.score.notes[index])
+            TextField(model.document.score.notes[index].lyric, text: $model.lyric)
+                .textFieldStyle(.plain)
+                .font(.system(size: 16))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .focused($isTyping)
+                .onSubmit {
+                    model.submitLyric()
+                    // The field gives up the focus when it submits.
+                    if model.lyricIndex != nil { DispatchQueue.main.async { isTyping = true } }
+                }
+                .padding(.horizontal, 6)
+                .frame(width: max(frame.width, 96), height: 30)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.background).shadow(radius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2))
+                .offset(x: Self.keyboardWidth + frame.minX - offset.x, y: Self.rulerHeight + frame.midY - 15 - offset.y)
+                .onAppear {
+                    isTyping = true
+                    reveal(index, grid: grid)
+                }
+                .onChange(of: isTyping) { isTyping in
+                    guard !isTyping else { return }
+                    // Unless it only goes on to the next note.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        if !self.isTyping { model.endLyric() }
+                    }
+                }
+                .onChange(of: index) { reveal($0, grid: grid) }
+                .onChange(of: grid.height) { reveal(index, grid: CGSize(width: grid.width, height: $0)) }
+                .accessibilityLabel("歌詞")
+        }
+    }
+
+    /// Scrolls to a note that is out of sight, such as under the keyboard of the screen.
+    private func reveal(_ index: Int, grid: CGSize) {
+        guard model.document.score.notes.indices.contains(index) else { return }
+        let frame = layout.frame(of: model.document.score.notes[index])
+        var corner = offset
+        if frame.minX < offset.x || frame.minX + 96 > offset.x + grid.width { corner.x = frame.minX - grid.width * 0.2 }
+        if frame.minY < offset.y + 8 || frame.maxY > offset.y + grid.height - 8 { corner.y = frame.midY - grid.height / 2 }
+        if corner != offset { scroll(to: corner) }
     }
 
     private func scroll(to point: CGPoint) {
@@ -139,6 +261,10 @@ struct PianoRollView: View {
         inside.translateBy(x: area.minX - offset.x, y: area.minY - offset.y)
         drawGrid(tones, lines, in: inside, visible: visible, colors: colors)
         drawNotes(in: inside, visible: visible, colors: colors)
+        if let range {
+            inside.fill(Path(range), with: .color(.accentColor.opacity(0.15)))
+            inside.stroke(Path(range), with: .color(.accentColor), lineWidth: 1)
+        }
         drawRuler(lines, in: context, area: area, colors: colors)
         drawKeyboard(tones, in: context, area: area, colors: colors)
     }
@@ -162,25 +288,31 @@ struct PianoRollView: View {
     }
 
     private func drawNotes(in context: GraphicsContext, visible: CGRect, colors: PianoRollColors) {
-        let notes = model.document.score.notes.enumerated().compactMap { index, note in
+        let selection = model.content.selection
+        let notes = model.content.score.notes.enumerated().compactMap { index, note in
             let frame = layout.frame(of: note)
-            return frame.intersects(visible) ? (note: note, frame: frame, isProblem: model.status.problems[index] != nil) : nil
+            let isSelected = selection.contains(index)
+            // What a drag is about to change has not been looked at yet.
+            let isProblem = model.preview == nil && model.status.problems[index] != nil
+            return frame.intersects(visible) ? (note: note, frame: frame, fill: colors.fill(isSelected: isSelected, isProblem: isProblem),
+                                                border: isSelected ? Color.accentColor : isProblem ? colors.problemBorder : colors.noteBorder,
+                                                isSelected: isSelected, isProblem: isProblem) : nil
         }
-        for (_, frame, isProblem) in notes {
-            let shape = Path(frame.insetBy(dx: 0.5, dy: 0.5))
-            context.fill(shape, with: .color(isProblem ? colors.problem : colors.note))
-            context.stroke(shape, with: .color(isProblem ? colors.problemBorder : colors.noteBorder),
-                           style: StrokeStyle(lineWidth: 1, dash: isProblem ? [4, 3] : []))
+        for note in notes {
+            let shape = Path(note.frame.insetBy(dx: 0.5, dy: 0.5))
+            context.fill(shape, with: .color(note.fill))
+            context.stroke(shape, with: .color(note.border),
+                           style: StrokeStyle(lineWidth: note.isSelected ? 2 : 1, dash: note.isProblem ? [4, 3] : []))
         }
         drawPitch(in: context, visible: visible, colors: colors)
-        for (note, frame, isProblem) in notes where frame.width >= 10 {
+        for (note, frame, fill, _, _, _) in notes where frame.width >= 10 {
             let text = context.resolve(Text(note.lyric).font(.system(size: 14)).foregroundColor(colors.lyric))
             let size = text.measure(in: CGSize(width: 1000, height: layout.rowHeight))
             var context = context
             context.clip(to: Path(frame.insetBy(dx: 1, dy: 1)))
             // Keeps the pitch line from crossing the lyric.
             context.fill(Path(CGRect(x: frame.minX + 3, y: frame.minY, width: size.width + 2, height: frame.height)),
-                         with: .color(isProblem ? colors.problem : colors.note))
+                         with: .color(fill))
             context.draw(text, at: CGPoint(x: frame.minX + 4, y: frame.midY), anchor: .leading)
         }
     }
@@ -292,6 +424,10 @@ private struct PianoRollColors {
     var problemBorder: Color { color(0xC97A00, 0xF0A840) }
     var lyric: Color { color(0x1C1E24, 0xFFFFFF) }
     var pitch: Color { color(0xD0303F, 0xFF8F96) }
+
+    var selected: Color { color(0x9CC8FF, 0x2C5C99) }
+
+    func fill(isSelected: Bool, isProblem: Bool) -> Color { isSelected ? selected : isProblem ? problem : note }
 
     private func color(_ light: UInt32, _ dark: UInt32) -> Color {
         let value = isDark ? dark : light

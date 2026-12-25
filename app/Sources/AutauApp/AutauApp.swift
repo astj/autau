@@ -10,10 +10,10 @@ import SwiftUI
 @main
 struct AutauApp: App {
     private let instrument = Instrument()
-    private let player: Player
+    private let model: EditorModel
 
     init() {
-        player = Player(instrument: instrument)
+        model = EditorModel(instrument: instrument, player: Player(instrument: instrument))
         let name = UserDefaults.standard.string(forKey: "song") ?? "kana-cvvc"
         guard let song = (SampleSongs.all + SampleSongs.random).first(where: { $0.name == name }) else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("autau-sample")
@@ -34,7 +34,7 @@ struct AutauApp: App {
 
     var body: some Scene {
         WindowGroup {
-            EditorView(instrument: instrument, player: player)
+            EditorView(model: model)
         }
     }
 }
