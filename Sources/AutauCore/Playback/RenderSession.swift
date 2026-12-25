@@ -18,15 +18,18 @@ public final class RenderSession: @unchecked Sendable {
         var score: Score
         var startBeat: Double
         var sampleRate: Int
-        var renderer: Renderer
+        /// Nothing plays without one.
+        var renderer: Renderer?
+        /// Counts the renderers.
+        var rendererNumber = 0
     }
 
     /// What a clip was made from.
     private struct Key: Hashable {
         var sound: Phrase
         var sampleRate: Int
-        /// Aliases mean other files in another voicebank, but phrases name files, and those may change on disk.
-        var renderer: ObjectIdentifier
+        /// Phrases name files, but those may have changed on disk when a voicebank is read again.
+        var rendererNumber: Int
     }
 
     private struct Item {
@@ -68,7 +71,7 @@ public final class RenderSession: @unchecked Sendable {
     private var renderCountStorage = 0
 
     /// - Parameter workers: how many phrases to render at a time; by default one core is left alone.
-    public init(renderer: Renderer, sampleRate: Int = Renderer.sampleRate, workers: Int? = nil, cacheLimit: Int = 128 << 20) {
+    public init(renderer: Renderer? = nil, sampleRate: Int = Renderer.sampleRate, workers: Int? = nil, cacheLimit: Int = 128 << 20) {
         latest = Request(score: Score(), startBeat: 0, sampleRate: sampleRate, renderer: renderer)
         maxWorkers = max(1, workers ?? ProcessInfo.processInfo.activeProcessorCount - 1)
         self.cacheLimit = cacheLimit
@@ -89,8 +92,11 @@ public final class RenderSession: @unchecked Sendable {
     }
 
     /// For another voicebank, or the same one read again.
-    public func setRenderer(_ renderer: Renderer) {
-        request { $0.renderer = renderer }
+    public func setRenderer(_ renderer: Renderer?) {
+        request {
+            $0.renderer = renderer
+            $0.rendererNumber += 1
+        }
     }
 
     private func request(_ change: (inout Request) -> Void) {
@@ -164,9 +170,9 @@ public final class RenderSession: @unchecked Sendable {
         let request = latest
         condition.unlock()
 
-        let (phrases, problems) = request.renderer.phrases(of: request.score)
+        let (phrases, problems) = request.renderer?.phrases(of: request.score) ?? ([], [])
         let items = phrases.map { phrase in
-            Item(phrase: phrase, key: Key(sound: phrase.sound, sampleRate: request.sampleRate, renderer: ObjectIdentifier(request.renderer)),
+            Item(phrase: phrase, key: Key(sound: phrase.sound, sampleRate: request.sampleRate, rendererNumber: request.rendererNumber),
                  start: Int(phrase.startMs * Double(request.sampleRate) / 1000))
         }
         let timeAxis = TimeAxis(tempos: request.score.tempos)
@@ -216,7 +222,7 @@ public final class RenderSession: @unchecked Sendable {
     /// Returns whether to go on.
     private func renderNext() -> Bool {
         condition.lock()
-        guard let plan, let item = nextItem(of: plan) else {
+        guard let plan, let renderer = plan.request.renderer, let item = nextItem(of: plan) else {
             workers -= 1
             condition.unlock()
             return false
@@ -225,7 +231,7 @@ public final class RenderSession: @unchecked Sendable {
         condition.unlock()
 
         let result = Result {
-            let samples = try plan.request.renderer.render(item.phrase).samples
+            let samples = try renderer.render(item.phrase).samples
             return Clip(WaveFile(samples: samples).resampled(to: item.key.sampleRate).samples)
         }
 
@@ -236,7 +242,7 @@ public final class RenderSession: @unchecked Sendable {
         switch result {
         case .success(let clip): clips[item.key] = CachedClip(clip: clip, lastUse: useCount)
         case .failure(let error):
-            errors[item.key] = error as? RenderError ?? RenderError(alias: "", file: plan.request.renderer.voicebank.directory, underlying: error)
+            errors[item.key] = error as? RenderError ?? RenderError(alias: "", file: renderer.voicebank.directory, underlying: error)
         }
         publish()
         return true

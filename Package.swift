@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: [
         .library(name: "AutauCore", targets: ["AutauCore"]),
+        // The executable of the component; tools/build-component.sh puts the bundle around it.
+        .library(name: "AutauPlugin", type: .dynamic, targets: ["AutauPlugin"]),
         .executable(name: "autau-cli", targets: ["autau-cli"]),
     ],
     dependencies: [
@@ -31,10 +33,24 @@ let package = Package(
         // What runs on the audio thread.
         .target(name: "CRenderKernel"),
         .target(name: "AutauCore", dependencies: ["CRenderKernel", "CWorldline", "Yams"]),
+        // The Audio Unit. Builds without a Mac too, except for the view.
+        .target(
+            name: "CAppleAudio",
+            linkerSettings: [
+                .linkedFramework("AudioToolbox", .when(platforms: [.macOS])),
+                .linkedFramework("CoreFoundation", .when(platforms: [.macOS])),
+                .linkedLibrary("Foundation", .when(platforms: [.linux])),
+            ]
+        ),
+        .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
+        .target(name: "AutauPlugin", dependencies: ["AutauCore", "CAudioUnit"]),
         .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.
         .target(name: "AutauTestKit", dependencies: ["AutauCore"]),
         .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),
+        // Stands in for a host.
+        .target(name: "CAudioUnitHost", dependencies: ["CAppleAudio"]),
+        .testTarget(name: "AutauPluginTests", dependencies: ["AutauPlugin", "AutauTestKit", "CAudioUnit", "CAudioUnitHost"]),
     ],
     cxxLanguageStandard: .cxx17
 )

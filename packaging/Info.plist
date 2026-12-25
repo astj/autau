@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ja</string>
+	<key>CFBundleExecutable</key>
+	<string>autau</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.astj.autau</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>autau</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>AudioComponents</key>
+	<array>
+		<dict>
+			<key>type</key>
+			<string>aumu</string>
+			<key>subtype</key>
+			<string>utau</string>
+			<key>manufacturer</key>
+			<string>Astj</string>
+			<key>name</key>
+			<string>astj: autau</string>
+			<key>description</key>
+			<string>Singing synthesizer for UTAU voicebanks</string>
+			<!-- 0.1.0 as 0xMMMMmmbb -->
+			<key>version</key>
+			<integer>256</integer>
+			<key>factoryFunction</key>
+			<string>AutauFactory</string>
+			<key>sandboxSafe</key>
+			<false/>
+			<key>tags</key>
+			<array>
+				<string>Synthesizer</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

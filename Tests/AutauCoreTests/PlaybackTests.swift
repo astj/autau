@@ -205,6 +205,21 @@ struct RenderSessionTests {
         #expect(session.status.phraseCount == 4)
     }
 
+    @Test func anotherRendererMeansOtherAudio() {
+        let session = RenderSession()
+        session.setScore(score(["あ", "か"]))
+        #expect(session.waitUntilFinished(timeout: 60))
+        #expect(session.status.phraseCount == 0)
+        for count in 1...3 {
+            session.setRenderer(song("plain").renderer)
+            #expect(session.waitUntilFinished(timeout: 60))
+            #expect(session.renderCount == 2 * count)
+        }
+        session.setRenderer(nil)
+        #expect(session.waitUntilFinished(timeout: 60))
+        #expect(session.status.phraseCount == 0)
+    }
+
     @Test func sampleRateOfTheHost() {
         let score = score(["あ"])
         let session = RenderSession(renderer: song("plain").renderer)

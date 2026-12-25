@@ -1,0 +1,154 @@
+import AutauCore
+import Foundation
+
+/// One instance of the plugin: the song and voicebank it was given, and the session that plays them. Knows nothing of
+/// hosts or windows. Safe to use from several threads.
+public final class Instrument: @unchecked Sendable {
+    /// What a project saves.
+    public struct Document: Codable, Equatable, Sendable {
+        /// The folder of the voicebank. Kept even when it cannot be read, as it may be back the next time.
+        public var voicebankPath: String?
+        /// Whether lyrics are aliases of the voicebank as they are, instead of Japanese to be fitted to it.
+        public var usesLyricsAsAliases = false
+        public var score = Score()
+        /// Where the host has the start of the song, in quarter notes.
+        public var startBeat = 0.0
+    }
+
+    public enum VoicebankState: Sendable {
+        case none
+        case loading
+        case loaded(Voicebank)
+        case failed(String)
+    }
+
+    public let session = RenderSession()
+    private let lock = NSLock()
+    private var onChange: (@Sendable () -> Void)?
+    private var documentStorage = Document()
+    private var voicebankStorage = VoicebankState.none
+    /// Reading a voicebank takes a while.
+    private let loading = DispatchQueue(label: "autau.voicebank", qos: .userInitiated)
+    /// Counts the times a voicebank was asked for; only the last one matters.
+    private var loadNumber = 0
+
+    /// - Parameter onChange: called after changes that did not come from `restore`, on the thread that made them.
+    public init(onChange: (@Sendable () -> Void)? = nil) {
+        self.onChange = onChange
+    }
+
+    /// No more calls of `onChange`. A window may still hold the instrument when the host is done with it.
+    func detach() {
+        lock.withLock { onChange = nil }
+    }
+
+    public var document: Document { lock.withLock { documentStorage } }
+    public var voicebank: VoicebankState { lock.withLock { voicebankStorage } }
+
+    /// Waits until everything asked for so far can be played.
+    public func waitUntilFinished() {
+        loading.sync {}
+        session.waitUntilFinished()
+    }
+
+    // MARK: Changes
+
+    /// Also reads the voicebank again when it is the same.
+    public func setVoicebank(path: String?) {
+        change(reloadsVoicebank: true) { $0.voicebankPath = path }
+    }
+
+    public func setUsesLyricsAsAliases(_ value: Bool) {
+        change { $0.usesLyricsAsAliases = value }
+    }
+
+    public func setScore(_ score: Score) {
+        change { $0.score = score }
+    }
+
+    public func setStartBeat(_ beat: Double) {
+        change { $0.startBeat = beat }
+    }
+
+    private func change(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) {
+        apply(reloadsVoicebank: reloadsVoicebank, body)
+        lock.withLock { onChange }?()
+    }
+
+    private func apply(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        let old = documentStorage
+        body(&documentStorage)
+        let document = documentStorage
+        if document.score != old.score || document.startBeat != old.startBeat {
+            session.setScore(document.score, startBeat: document.startBeat)
+        }
+        if reloadsVoicebank || document.voicebankPath != old.voicebankPath {
+            loadVoicebank()
+        } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases, case .loaded(let voicebank) = voicebankStorage {
+            setRenderer(voicebank)
+        }
+    }
+
+    /// With the lock held.
+    private func loadVoicebank() {
+        loadNumber += 1
+        let number = loadNumber
+        guard let path = documentStorage.voicebankPath else {
+            voicebankStorage = .none
+            session.setRenderer(nil)
+            return
+        }
+        voicebankStorage = .loading
+        loading.async { [self] in
+            guard lock.withLock({ number == loadNumber }) else { return }
+            let result = Result { try Voicebank(directory: URL(fileURLWithPath: path, isDirectory: true)) }
+            lock.withLock {
+                guard number == loadNumber else { return }
+                switch result {
+                case .success(let voicebank):
+                    voicebankStorage = .loaded(voicebank)
+                    setRenderer(voicebank)
+                case .failure(let error):
+                    voicebankStorage = .failed(error.localizedDescription)
+                    session.setRenderer(nil)
+                }
+            }
+        }
+    }
+
+    /// With the lock held.
+    private func setRenderer(_ voicebank: Voicebank) {
+        let phonemizer: any Phonemizer = documentStorage.usesLyricsAsAliases ? LyricPhonemizer() : JapanesePhonemizer()
+        session.setRenderer(Renderer(voicebank: voicebank, phonemizer: phonemizer))
+    }
+
+    // MARK: Saving
+
+    private struct SavedState: Codable {
+        /// Goes up when older versions could no longer read the document.
+        static let currentVersion = 1
+        var version = currentVersion
+        var document: Document
+    }
+
+    public func savedState() throws -> Data {
+        try JSONEncoder().encode(SavedState(document: document))
+    }
+
+    public enum RestoreError: Error {
+        /// Saved by a later version of the plugin.
+        case tooNew
+    }
+
+    /// Changes nothing when it throws.
+    public func restore(_ data: Data) throws {
+        struct Header: Codable { var version: Int }
+        guard try JSONDecoder().decode(Header.self, from: data).version <= SavedState.currentVersion else {
+            throw RestoreError.tooNew
+        }
+        let document = try JSONDecoder().decode(SavedState.self, from: data).document
+        apply { $0 = document }
+    }
+}

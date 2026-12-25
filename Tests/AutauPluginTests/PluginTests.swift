@@ -1,0 +1,167 @@
+import AutauCore
+import AutauTestKit
+import CAudioUnit
+import CAudioUnitHost
+import Foundation
+import Testing
+@testable import AutauPlugin
+
+private final class Host {
+    let pointer: OpaquePointer
+    let sampleRate: Double
+
+    init(sampleRate: Double = 44100, maxFrames: UInt32 = 512) {
+        self.sampleRate = sampleRate
+        pointer = auh_open({ autauFactory($0) }, sampleRate, maxFrames)
+    }
+
+    deinit { auh_close(pointer) }
+
+    var instrument: Instrument {
+        Unmanaged<Instrument>.fromOpaque(auh_get_pointer(pointer, UInt32(kAutauProperty_Core))!).takeUnretainedValue()
+    }
+
+    var state: Data {
+        get {
+            var size = 0
+            let bytes = auh_copy_state(pointer, &size)!
+            defer { free(bytes) }
+            return Data(bytes: bytes, count: size)
+        }
+    }
+
+    func restore(_ state: Data) -> Bool {
+        state.withUnsafeBytes { auh_restore_state(pointer, $0.baseAddress, $0.count) }
+    }
+
+    func render(_ frames: Int) -> [Float]? {
+        var output = [Float](repeating: 0, count: frames)
+        return auh_render(pointer, &output, Int32(frames)) ? output : nil
+    }
+}
+
+/// A voicebank and a song on disk, and what they sound like.
+private enum Sample {
+    static let directory = FileManager.default.temporaryDirectory.appendingPathComponent("autau-plugin-\(ProcessInfo.processInfo.processIdentifier)")
+    static let song = SampleSongs.all.first { $0.name == "kana-vcv" }!
+    static let score = try! UST.parse(song.data)
+    static let voicebank: URL = {
+        let folder = directory.appendingPathComponent(song.voicebank.rawValue)
+        try! song.voicebank.write(to: folder)
+        return folder
+    }()
+    static let audio = try! Renderer(voicebank: Voicebank(directory: voicebank), phonemizer: JapanesePhonemizer()).render(score).audio
+}
+
+struct PluginTests {
+    @Test func answersHostsAsTheyExpect() {
+        let report = auh_check { autauFactory($0) }!
+        defer { free(report) }
+        #expect(String(cString: report) == "")
+    }
+
+    @Test func bouncesASong() {
+        let host = Host()
+        host.instrument.setVoicebank(path: Sample.voicebank.path)
+        host.instrument.setScore(Sample.score)
+        host.instrument.setStartBeat(4)
+        #expect(auh_change_count(host.pointer) == 3)
+        // Without waiting: offline, the plugin does.
+        #expect(auh_set_offline(host.pointer, true))
+        auh_set_transport(host.pointer, true, 4, Sample.score.tempos[0].bpm)
+        #expect(host.render(Sample.audio.count) == Sample.audio)
+        // Stopped.
+        auh_set_transport(host.pointer, false, 4, 120)
+        #expect(host.render(1000)?.allSatisfy { $0 == 0 } == true)
+    }
+
+    @Test func projectsComeBack() {
+        let first = Host()
+        first.instrument.setVoicebank(path: Sample.voicebank.path)
+        first.instrument.setScore(Sample.score)
+        first.instrument.setUsesLyricsAsAliases(true)
+        first.instrument.setUsesLyricsAsAliases(false)
+        let state = first.state
+
+        // In one block, so that following the host does not hide a wrong sample rate.
+        let second = Host(sampleRate: 48000, maxFrames: 1 << 20)
+        #expect(second.restore(state))
+        #expect(second.instrument.document == first.instrument.document)
+        #expect(auh_change_count(second.pointer) == 0, "nothing new to save")
+        #expect(auh_set_offline(second.pointer, true))
+        auh_set_transport(second.pointer, true, 0, Sample.score.tempos[0].bpm)
+        let output = second.render(Sample.audio.count * 160 / 147) ?? []
+        let peak = (Sample.audio.map(abs).max()!, output.map(abs).max() ?? 0)
+        #expect(abs(peak.0 - peak.1) < 0.05 * peak.0)
+        let end = (Double(Sample.audio.lastIndex { abs($0) > 0.01 }!) / 44100, Double(output.lastIndex { abs($0) > 0.01 } ?? 0) / 48000)
+        #expect(abs(end.0 - end.1) < 0.005)
+        #expect(second.state.count == state.count)
+    }
+
+    @Test func keepsTheSongWhenTheVoicebankIsGone() {
+        let host = Host()
+        host.instrument.setVoicebank(path: "/nowhere/音源")
+        host.instrument.setScore(Sample.score)
+        host.instrument.waitUntilFinished()
+        guard case .failed = host.instrument.voicebank else {
+            Issue.record("should have failed")
+            return
+        }
+        #expect(host.render(1000) != nil)
+        let other = Host()
+        #expect(other.restore(host.state))
+        #expect(other.instrument.document.voicebankPath == "/nowhere/音源")
+        #expect(other.instrument.document.score == Sample.score)
+        // It is back.
+        other.instrument.setVoicebank(path: Sample.voicebank.path)
+        other.instrument.waitUntilFinished()
+        #expect(other.instrument.session.status.phraseCount > 0)
+        other.instrument.setVoicebank(path: nil)
+        other.instrument.waitUntilFinished()
+        #expect(other.instrument.session.status.phraseCount == 0)
+    }
+
+    @Test func aWindowMayOutliveTheHost() {
+        var host: Host? = Host()
+        let instrument = host!.instrument
+        host = nil
+        instrument.setScore(Sample.score)
+        #expect(instrument.document.score == Sample.score)
+    }
+
+    @Test func refusesWhatItCannotRead() throws {
+        let instrument = Instrument()
+        instrument.setScore(Sample.score)
+        let state = try instrument.savedState()
+        #expect(throws: (any Error).self) { try instrument.restore(Data("{}".utf8)) }
+        #expect(throws: Instrument.RestoreError.self) { try instrument.restore(Data(#"{"version":2}"#.utf8)) }
+        #expect(instrument.document.score == Sample.score)
+        try instrument.restore(state)
+    }
+
+    /// The window and the audio thread at the same time. Mostly for the thread sanitizer.
+    @Test func changesWhilePlaying() async throws {
+        let host = Host()
+        let instrument = host.instrument
+        nonisolated(unsafe) let pointer = host.pointer
+        auh_set_transport(pointer, true, 0, 120)
+        let audio = Task.detached {
+            var output = [Float](repeating: 0, count: 512)
+            var isFine = true
+            while !Task.isCancelled {
+                isFine = auh_render(pointer, &output, 512) && isFine
+                try? await Task.sleep(for: .microseconds(300))
+            }
+            return isFine
+        }
+        for i in 0..<20 {
+            if i % 4 == 0 { instrument.setVoicebank(path: Sample.voicebank.path) }
+            instrument.setScore(i % 3 == 0 ? Score() : Sample.score)
+            instrument.setUsesLyricsAsAliases(i % 5 == 0)
+            #expect(host.restore(host.state))
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        audio.cancel()
+        #expect(await audio.value)
+    }
+}
