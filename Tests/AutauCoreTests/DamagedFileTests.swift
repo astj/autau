@@ -118,6 +118,20 @@ struct DamagedFileTests {
         }
     }
 
+    @Test func damagedUSTX() {
+        var random = Random(state: 3)
+        let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 40
+        let renderer = Renderer(voicebank: TestData.voicebank)
+        for i in 0..<count * 50 {
+            let data = i % 2 == 0 ? Data(damage(USTXTests.sample, &random).utf8) : damage(Data(USTXTests.sample.utf8), header: 200, &random)
+            for score in (try? USTX.parse(data))?.parts ?? [] {
+                #expect((try? JSONEncoder().encode(score)) != nil)
+                #expect(score.notes.allSatisfy { $0.pitchPoints.count > 1 })
+                _ = renderer.phrases(of: score)
+            }
+        }
+    }
+
     @Test func damagedZip() {
         var random = Random(state: 2)
         let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 40

@@ -22,7 +22,7 @@ struct PianoRollView: View {
     /// The width of a quarter when a pinch began.
     @State private var pinchStart: CGFloat?
     /// The drag that goes on, and the rectangle it selects notes with.
-    @State private var drag: NoteDrag?
+    @State private var drag: (any EditorDrag)?
     @State private var range: CGRect?
     /// Goes back by itself, also when the system takes the touch away and the drag never ends.
     @GestureState private var isTouching = false
@@ -115,21 +115,20 @@ struct PianoRollView: View {
     /// not scroll, so there it is always all.
     private var noteGestures: some View {
         Color.clear
-            .contentShape(GestureArea(isEverywhere: takesAllTouches, notes: model.document.score.notes, layout: layout,
-                                      origin: CGPoint(x: Self.keyboardWidth, y: Self.rulerHeight)))
+            .contentShape(GestureArea(isEverywhere: takesAllTouches, notes: model.document.score.notes,
+                                      bends: model.settings.tool == .pitchPoint ? model.document.score.pitchPointPlaces(timeAxis: model.timeAxis) : nil,
+                                      layout: layout, origin: CGPoint(x: Self.keyboardWidth, y: Self.rulerHeight)))
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($isTouching) { _, isTouching, _ in isTouching = true }
                 .onChanged { value in
                     guard drag != nil || hypot(value.translation.width, value.translation.height) >= NoteDrag.minimumDistance else { return }
-                    if drag == nil {
-                        model.endLyric()
-                        drag = NoteDrag(from: position(value.startLocation), content: model.content, layout: layout, settings: model.settings)
-                    }
-                    model.show(drag!.content(at: position(value.location)))
-                    range = drag!.range(to: position(value.location))
+                    guard var drag = drag ?? model.beginDrag(at: position(value.startLocation), layout: layout) else { return }
+                    model.show(drag.content(at: position(value.location)))
+                    range = drag.range(to: position(value.location))
+                    self.drag = drag
                 }
                 .onEnded { value in
-                    if let drag {
+                    if var drag {
                         model.endDrag(drag.content(at: position(value.location)))
                     } else {
                         model.tap(at: position(value.startLocation), layout: layout)
@@ -149,19 +148,33 @@ struct PianoRollView: View {
         #if os(macOS)
         true
         #else
-        model.settings.tool == .range
+        model.settings.tool == .range || model.settings.tool == .drawPitch
         #endif
     }
 
     private struct GestureArea: Shape {
         var isEverywhere: Bool
         var notes: [Note]
+        /// With the tool for pitch points, which takes these instead of notes.
+        var bends: [[PitchPointPlace]]?
         var layout: PianoRollLayout
         var origin: CGPoint
 
         func path(in rect: CGRect) -> Path {
             if isEverywhere { return Path(rect) }
             var path = Path()
+            if let bends {
+                let reach = PianoRollLayout.pointReach
+                for places in bends {
+                    if let frame = layout.reach(ofBend: places) { path.addRect(frame.offsetBy(dx: origin.x, dy: origin.y).intersection(rect)) }
+                    for place in places {
+                        let position = layout.position(of: place)
+                        path.addEllipse(in: CGRect(x: position.x - reach, y: position.y - reach, width: 2 * reach, height: 2 * reach)
+                            .offsetBy(dx: origin.x, dy: origin.y))
+                    }
+                }
+                return path
+            }
             for note in notes {
                 var frame = layout.frame(of: note)
                 frame.size.width += PianoRollLayout.endMargin
@@ -277,6 +290,7 @@ struct PianoRollView: View {
         inside.translateBy(x: area.minX - offset.x, y: area.minY - offset.y)
         drawGrid(tones, lines, in: inside, visible: visible, colors: colors)
         drawNotes(in: inside, visible: visible, colors: colors)
+        if model.settings.tool == .pitchPoint { drawPitchPoints(in: inside, visible: visible, colors: colors) }
         if let range {
             inside.fill(Path(range), with: .color(.accentColor.opacity(0.15)))
             inside.stroke(Path(range), with: .color(.accentColor), lineWidth: 1)
@@ -325,6 +339,12 @@ struct PianoRollView: View {
             let text = context.resolve(Text(note.lyric).font(.system(size: 14)).foregroundColor(colors.lyric))
             let size = text.measure(in: CGSize(width: 1000, height: layout.rowHeight))
             var context = context
+            if model.settings.tool == .pitchPoint {
+                // Above the note, as pitch points are where the lyric would be.
+                context.clip(to: Path(frame.offsetBy(dx: 0, dy: -layout.rowHeight)))
+                context.draw(text, at: CGPoint(x: frame.minX + 4, y: frame.midY - layout.rowHeight), anchor: .leading)
+                continue
+            }
             context.clip(to: Path(frame.insetBy(dx: 1, dy: 1)))
             // Keeps the pitch line from crossing the lyric.
             context.fill(Path(CGRect(x: frame.minX + 3, y: frame.minY, width: size.width + 2, height: frame.height)),
@@ -349,6 +369,21 @@ struct PianoRollView: View {
                 if index == from { path.move(to: point) } else { path.addLine(to: point) }
             }
             context.stroke(path, with: .color(colors.pitch), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        }
+    }
+
+    private func drawPitchPoints(in context: GraphicsContext, visible: CGRect, colors: PianoRollColors) {
+        let content = model.content
+        for (note, places) in content.score.pitchPointPlaces(timeAxis: model.timeAxis).enumerated() {
+            guard let reach = layout.reach(ofBend: places), reach.insetBy(dx: -8, dy: 0).intersects(visible) else { continue }
+            for (index, place) in places.enumerated() {
+                let position = layout.position(of: place)
+                let isSelected = content.pitchPoint == PitchPointIndex(note: note, point: index)
+                let radius: CGFloat = isSelected ? 7 : 4.5
+                let circle = Path(ellipseIn: CGRect(x: position.x - radius, y: position.y - radius, width: 2 * radius, height: 2 * radius))
+                context.fill(circle, with: .color(isSelected ? .accentColor : colors.whiteRow))
+                context.stroke(circle, with: .color(isSelected ? .white : colors.pitch), lineWidth: 2)
+            }
         }
     }
 

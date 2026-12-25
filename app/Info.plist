@@ -40,6 +40,7 @@
 				<string>public.zip-archive</string>
 				<string>public.midi-audio</string>
 				<string>space.astj.autau.ust</string>
+				<string>space.astj.autau.ustx</string>
 			</array>
 		</dict>
 	</array>
@@ -59,6 +60,23 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>ust</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>space.astj.autau.ustx</string>
+			<key>UTTypeDescription</key>
+			<string>USTX</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ustx</string>
 				</array>
 			</dict>
 		</dict>

@@ -131,7 +131,7 @@ public struct EditorView: View {
         VStack(spacing: 10) {
             Text("曲がありません").font(.headline)
             Button("ペンツールで書く") { model.settings.tool = .draw }
-            Button("UST / MIDI を開く…") { pick(.song) }
+            Button("UST / USTX / MIDI を開く…") { pick(.song) }
         }
         .padding(20)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
