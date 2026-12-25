@@ -59,6 +59,9 @@ public final class AutauAudioUnit: AUAudioUnit, @unchecked Sendable {
         renderer.prepare(frames: maximumFramesToRender, musicalContext: musicalContextBlock, transportState: transportStateBlock)
     }
 
+    /// Without it nothing can be sung.
+    public var isPositionMissing: Bool { renderer.isPositionMissing }
+
     // MARK: Saving
 
     public override var fullState: [String: Any]? {
@@ -72,7 +75,7 @@ public final class AutauAudioUnit: AUAudioUnit, @unchecked Sendable {
             // Without it, as in a preset of nothing, the song stays.
             guard let data = newValue?[Self.stateKey] as? Data else { return }
             let library = library
-            try? instrument.restore(data) { library?.resolved($0) ?? $0 }
+            instrument.restore(keepingUnread: data) { library?.resolved($0) ?? $0 }
         }
     }
 

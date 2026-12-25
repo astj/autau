@@ -28,6 +28,7 @@ public final class Instrument: @unchecked Sendable {
     private let lock = NSLock()
     private let onChange: (@Sendable () -> Void)?
     private var documentStorage = Document()
+    private var unreadStorage: UnreadState?
     private var voicebankStorage = VoicebankState.none
     /// Reading a voicebank takes a while.
     private let loading = DispatchQueue(label: "autau.voicebank", qos: .userInitiated)
@@ -45,6 +46,8 @@ public final class Instrument: @unchecked Sendable {
 
     public var document: Document { lock.withLock { documentStorage } }
     public var voicebank: VoicebankState { lock.withLock { voicebankStorage } }
+    /// What `restore(keepingUnread:)` could not read, until something is changed.
+    public var unread: UnreadState? { lock.withLock { unreadStorage } }
 
     /// Waits until everything asked for so far can be played.
     public func waitUntilFinished() {
@@ -123,7 +126,12 @@ public final class Instrument: @unchecked Sendable {
     }
 
     private func change(reloadsVoicebank: Bool = false, _ body: (inout Document) -> Void) {
-        guard apply(reloadsVoicebank: reloadsVoicebank, body) else { return }
+        let isChanged = apply(reloadsVoicebank: reloadsVoicebank) { document in
+            let old = document
+            body(&document)
+            if document != old { unreadStorage = nil }
+        }
+        guard isChanged else { return }
         // Without the lock, as it leads into the host.
         onChange?()
     }
@@ -189,7 +197,11 @@ public final class Instrument: @unchecked Sendable {
         var document: Document
     }
 
-    public func savedState() throws -> Data { try Self.savedState(of: document) }
+    /// What could not be read stays as it was.
+    public func savedState() throws -> Data {
+        let (document, unread) = lock.withLock { (documentStorage, unreadStorage) }
+        return try unread?.data ?? Self.savedState(of: document)
+    }
 
     public static func savedState(of document: Document) throws -> Data {
         try JSONEncoder().encode(SavedState(document: document))
@@ -215,10 +227,33 @@ public final class Instrument: @unchecked Sendable {
     public func restore(_ data: Data, resolvingVoicebank resolve: (String) -> String = { $0 }) throws {
         var document = try Self.document(fromSavedState: data)
         document.voicebankPath = document.voicebankPath.map(resolve)
+        replace(with: document, unread: nil)
+    }
+
+    /// A state that a host asked for, but that could not be read.
+    public struct UnreadState: Equatable, Sendable {
+        public var data: Data
+        /// Whether a later version of the plugin saved it; otherwise it is damaged.
+        public var isTooNew: Bool
+    }
+
+    /// For hosts that cannot be told of a failure. They take the song for the one in `data` in any case, and save it in
+    /// its place, so what cannot be read is kept for saving, with an empty song to look at.
+    public func restore(keepingUnread data: Data, resolvingVoicebank resolve: (String) -> String = { $0 }) {
+        do {
+            try restore(data, resolvingVoicebank: resolve)
+        } catch {
+            let isTooNew = if case RestoreError.tooNew = error { true } else { false }
+            replace(with: Document(), unread: UnreadState(data: data, isTooNew: isTooNew))
+        }
+    }
+
+    private func replace(with document: Document, unread: UnreadState?) {
         apply {
             $0 = document
             undoStack = []
             redoStack = []
+            unreadStorage = unread
         }
     }
 }

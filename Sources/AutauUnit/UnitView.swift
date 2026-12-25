@@ -40,9 +40,9 @@ struct UnitView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { isPicking = true }
                     } label: { Label("UST / USTX / MIDI を読み込む", systemImage: "square.and.arrow.down") }
                 }
-                items("autau アプリの曲", library?.listSongs() ?? [], empty: "autau アプリで作った曲が、ここに出ます。", open: open)
+                items("autau アプリの曲", library?.listSongs() ?? [], empty: "まだありません。autau アプリを一度開くと、そこで作った曲がここに出ます。", open: open)
             case .voicebanks:
-                items("autau アプリの音源", library?.listVoicebanks() ?? [], empty: "autau アプリで音源を取り込むと、ここに出ます。") {
+                items("autau アプリの音源", library?.listVoicebanks() ?? [], empty: "まだありません。autau アプリを開いて音源を取り込むと、ここに出ます。") {
                     model.openVoicebank($0, isPicked: false)
                 }
             }

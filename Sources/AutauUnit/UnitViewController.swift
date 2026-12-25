@@ -33,7 +33,10 @@ public final class UnitViewController: AUViewController, AUAudioUnitFactory {
     private func show() {
         guard let unit, isViewLoaded, !isShown else { return }
         isShown = true
-        let content = UnitView(model: EditorModel(instrument: unit.instrument), library: unit.library)
+        let model = EditorModel(instrument: unit.instrument)
+        model.isPositionMissing = { [weak unit] in unit?.isPositionMissing ?? false }
+        if unit.library != nil { model.voicebankAdvice = "autau アプリで取り込んでください。" }
+        let content = UnitView(model: model, library: unit.library)
         #if os(macOS)
         let controller = NSHostingController(rootView: content)
         #else

@@ -29,6 +29,8 @@ struct PianoRollView: View {
     @FocusState private var isTyping: Bool
     /// How far down the grid was scrolled before the keyboard took its room.
     @State private var heightBeforeTyping: CGFloat?
+    /// The height of the grid that `offset` was chosen for.
+    @State private var settledHeight: CGFloat?
     /// The song that was scrolled to when it was opened.
     @State private var shownSong: String?
 
@@ -59,6 +61,15 @@ struct PianoRollView: View {
                 var changed = layout
                 changed.pointsPerQuarter = new
                 scroll(to: CGPoint(x: changed.x(ofTick: tick) - anchor, y: offset.y))
+            }
+            .task(id: grid.height) {
+                // Hosts change the size of plugins. Once that is over, the same tones are in the middle again.
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, model.lyricIndex == nil, grid.height > 0 else { return }
+                if let old = settledHeight, old != grid.height {
+                    scroll(to: CGPoint(x: offset.x, y: offset.y + (old - grid.height) / 2))
+                }
+                settledHeight = grid.height
             }
             .task(id: Following(isPlaying: model.status.isPlaying, width: grid.width)) {
                 var wasVisible = true

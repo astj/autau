@@ -122,7 +122,7 @@ struct VoicebankList: View {
                 Button("削除", role: .destructive) { workspace.deleteVoicebank(url) }
                 Button("キャンセル", role: .cancel) {}
             } message: { url in
-                Text("「\(url.lastPathComponent)」を使う曲は、音源を選び直すまで鳴りません。")
+                Text("「\(url.lastPathComponent)」を使う曲は、音源を選び直すまで鳴りません。DAW のプロジェクトの中で使っている曲も同じです。")
             }
         }
     }

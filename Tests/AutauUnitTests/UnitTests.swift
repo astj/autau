@@ -10,6 +10,8 @@ import Testing
 
 /// A host with nothing between it and the unit.
 private final class Host {
+    enum Told { case all, beat, nothing }
+
     let unit: AutauAudioUnit
     var isPlaying = true
     var beat = 0.0
@@ -18,18 +20,18 @@ private final class Host {
     private var sample = 0.0
     private let sampleRate: Double
 
-    init(_ unit: AutauAudioUnit, sampleRate: Double = 44100, channels: AVAudioChannelCount = 2) throws {
+    init(_ unit: AutauAudioUnit, sampleRate: Double = 44100, channels: AVAudioChannelCount = 2, told: Told = .all) throws {
         self.unit = unit
         self.sampleRate = sampleRate
         try unit.outputBusses[0].setFormat(AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channels)!)
         render = unit.renderBlock
         unit.isRenderingOffline = true
-        unit.musicalContextBlock = { [unowned self] tempo, _, _, beat, _, _ in
+        unit.musicalContextBlock = told == .nothing ? nil : { [unowned self] tempo, _, _, beat, _, _ in
             tempo?.pointee = self.tempo
             beat?.pointee = self.beat
             return true
         }
-        unit.transportStateBlock = { [unowned self] flags, _, _, _ in
+        unit.transportStateBlock = told != .all ? nil : { [unowned self] flags, _, _, _ in
             flags?.pointee = isPlaying ? .moving : []
             return true
         }
@@ -118,11 +120,42 @@ private final class Host {
         let unit = try AutauAudioUnit(componentDescription: AutauAudioUnit.description, library: nil)
         unit.instrument.setScore(Score(notes: [Note(position: 0, duration: 480, tone: 60, lyric: "あ")]))
         let document = unit.instrument.document
-        for state in [nil, [:], ["autau": Data([1, 2, 3])], ["autau": 7]] as [[String: Any]?] {
+        for state in [nil, [:], ["autau": 7]] as [[String: Any]?] {
             unit.fullState = state
             #expect(unit.instrument.document == document)
         }
         #expect(try Host(unit).run(seconds: 0.1)[0].allSatisfy { $0 == 0 })
+    }
+
+    @Test func keepsWhatItCannotRead() throws {
+        let unit = try AutauAudioUnit(componentDescription: AutauAudioUnit.description, library: nil)
+        let later = Data(#"{"version":99}"#.utf8)
+        var state = try #require(unit.fullState)
+        state["autau"] = later
+        unit.fullState = state
+        #expect(unit.fullState?["autau"] as? Data == later && unit.fullStateForDocument?["autau"] as? Data == later)
+        unit.instrument.setScore(Score(notes: [Note(position: 0, duration: 480, tone: 60, lyric: "あ")]))
+        #expect(unit.fullState?["autau"] as? Data != later)
+    }
+
+    /// Without the state of the transport it goes by the beat; without the beat there is nothing to go by.
+    @Test func hostsThatTellLess() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try SyntheticVoicebank.write(to: folder)
+        let unit = try AutauAudioUnit(componentDescription: AutauAudioUnit.description, library: nil)
+        unit.instrument.open(document(folder))
+        let full = try Host(unit).run(seconds: 1.2)[0]
+        #expect(!unit.isPositionMissing)
+        do {
+            let host = try Host(unit, told: .beat)
+            let sound = try host.run(seconds: 1.2)[0]
+            #expect(sound.prefix(512).allSatisfy { $0 == 0 } && sound[2000...] == full[2000...])
+            host.isPlaying = false
+            #expect(try host.run(seconds: 0.5)[0].suffix(5000).allSatisfy { $0 == 0 })
+        }
+        #expect(!unit.isPositionMissing)
+        #expect(try Host(unit, told: .nothing).run(seconds: 0.5)[0].allSatisfy { $0 == 0 })
+        #expect(unit.isPositionMissing)
     }
 
     @Test func tellsTheHostOfChanges() throws {

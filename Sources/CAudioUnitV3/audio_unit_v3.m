@@ -17,17 +17,30 @@ typedef struct {
   float *buffer;
   AUAudioFrameCount maximum_frames;
   atomic_bool is_offline;
+  atomic_bool has_rendered;
+  atomic_bool has_position;
+  /// Of the block before, for hosts that do not say whether they play. The audio thread's while there are resources.
+  double last_beat;
+  bool has_last_beat;
 } render_state;
 
 static ark_transport get_transport(render_state *state) {
   ark_transport transport = {.is_offline = atomic_load_explicit(&state->is_offline, memory_order_relaxed)};
-  if (!state->musical_context || !state->transport_state) return transport;
   AUHostTransportStateFlags flags = 0;
   double sample = 0, start = 0, end = 0, tempo = 0, numerator = 0, beat = 0, downbeat = 0;
   NSInteger denominator = 0, offset = 0;
-  if (!state->transport_state(&flags, &sample, &start, &end)) return transport;
-  if (!state->musical_context(&tempo, &numerator, &denominator, &beat, &offset, &downbeat)) return transport;
-  transport.is_playing = (flags & AUHostTransportStateMoving) != 0;
+  const bool has_beat = state->musical_context && state->musical_context(&tempo, &numerator, &denominator, &beat, &offset, &downbeat);
+  if (has_beat) atomic_store_explicit(&state->has_position, true, memory_order_relaxed);
+  atomic_store_explicit(&state->has_rendered, true, memory_order_relaxed);
+  if (!has_beat) return transport;
+  if (state->transport_state && state->transport_state(&flags, &sample, &start, &end)) {
+    transport.is_playing = (flags & AUHostTransportStateMoving) != 0;
+  } else {
+    // It plays when it moves on by about a block; further is a jump.
+    transport.is_playing = state->has_last_beat && beat > state->last_beat && beat < state->last_beat + 1;
+  }
+  state->last_beat = beat;
+  state->has_last_beat = true;
   transport.beat = beat;
   transport.tempo = tempo;
   return transport;
@@ -88,6 +101,9 @@ static AUAudioUnitStatus render(render_state *state, AudioUnitRenderActionFlags 
   free(_state->buffer);
   _state->buffer = calloc(maximumFrames > 0 ? maximumFrames : 1, kMaximumChannels * sizeof(float));
   _state->maximum_frames = maximumFrames;
+  _state->has_last_beat = false;
+  atomic_store(&_state->has_rendered, false);
+  atomic_store(&_state->has_position, false);
 }
 
 - (BOOL)isOffline {
@@ -96,6 +112,10 @@ static AUAudioUnitStatus render(render_state *state, AudioUnitRenderActionFlags 
 
 - (void)setIsOffline:(BOOL)isOffline {
   atomic_store(&_state->is_offline, isOffline);
+}
+
+- (BOOL)isPositionMissing {
+  return atomic_load(&_state->has_rendered) && !atomic_load(&_state->has_position);
 }
 
 - (AUInternalRenderBlock)renderBlock {

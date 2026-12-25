@@ -12,6 +12,10 @@ private final class Transport: @unchecked Sendable {
 
 @MainActor
 final class Host: ObservableObject {
+    /// What a host tells its plugins, of which not all tell everything.
+    enum Told: String, CaseIterable { case all = "拍と再生", beat = "拍のみ", nothing = "なし" }
+
+    @Published var told = Told.all { didSet { Task { await reopen() } } }
     @Published var isPlaying = false { didSet { transport.isPlaying = isPlaying } }
     @Published var tempo = 120.0 { didSet { transport.tempo = tempo } }
     @Published private(set) var view: UIViewController?
@@ -28,6 +32,17 @@ final class Host: ObservableObject {
         componentType: kAudioUnitType_MusicDevice, componentSubType: 0x75746175, componentManufacturer: 0x4173_746A, componentFlags: 0, componentFlagsMask: 0)
     private static let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private static let project = folder.appendingPathComponent("project.plist")
+
+    /// The project as a later version would save it, or with half of the data gone.
+    func spoil(tooNew: Bool) async {
+        save()
+        guard let data = try? Data(contentsOf: Self.project),
+              var state = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let song = state["autau"] as? Data else { return say("壊す状態がありません") }
+        state["autau"] = tooNew ? Data(#"{"version":99,"document":"later"}"#.utf8) : song.prefix(song.count / 2)
+        try? PropertyListSerialization.data(fromPropertyList: state, format: .binary, options: 0).write(to: Self.project)
+        await reopen()
+    }
 
     func rewind() { transport.beat = 0 }
 
@@ -63,7 +78,7 @@ final class Host: ObservableObject {
             observation = unit.auAudioUnit.observe(\.allParameterValues) { [weak self] _, _ in
                 Task { @MainActor in self?.changes += 1 }
             }
-            connect(unit.auAudioUnit, to: transport)
+            connect(unit.auAudioUnit, to: transport, told: told)
             let engine = AVAudioEngine()
             engine.attach(unit)
             engine.connect(unit, to: engine.mainMixerNode, format: nil)
@@ -85,18 +100,18 @@ final class Host: ObservableObject {
         unit.fullStateForDocument = state
     }
 
-    private nonisolated func connect(_ unit: AUAudioUnit, to transport: Transport) {
-        unit.musicalContextBlock = { tempo, numerator, denominator, beat, _, _ in
+    private nonisolated func connect(_ unit: AUAudioUnit, to transport: Transport, told: Told) {
+        if told != .nothing { unit.musicalContextBlock = { tempo, numerator, denominator, beat, _, _ in
             tempo?.pointee = transport.tempo
             numerator?.pointee = 4
             denominator?.pointee = 4
             beat?.pointee = transport.beat
             return true
-        }
-        unit.transportStateBlock = { flags, _, _, _ in
+        } }
+        if told == .all { unit.transportStateBlock = { flags, _, _, _ in
             flags?.pointee = transport.isPlaying ? .moving : []
             return true
-        }
+        } }
         // Moves on after each block.
         let rate = AVAudioSession.sharedInstance().sampleRate
         _ = unit.token(byAddingRenderObserver: { flags, _, frames, _ in

@@ -23,6 +23,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// The host does not wait for real time. Any thread.
 @property(nonatomic) BOOL isOffline;
 
+/// The host has rendered since `prepare` and never said where it is in the song. Any thread.
+@property(nonatomic, readonly) BOOL isPositionMissing;
+
 @property(nonatomic, readonly) AUInternalRenderBlock renderBlock;
 
 @end
