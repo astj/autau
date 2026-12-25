@@ -57,7 +57,7 @@ public struct Score: Codable, Hashable, Sendable {
     }
 }
 
-/// Per-note parameters. Units and ranges are OpenUtau's.
+/// Per-note parameters. Units and ranges are OpenUtau's, but for the usual breath, which is UTAU's.
 public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, CodingKeyRepresentable {
     case velocity, volume, attack, decay, modulation, gender, breath, lowpass, normalize
 
@@ -73,7 +73,8 @@ public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, C
         switch self {
         case .velocity, .volume, .attack: 100
         case .normalize: 86
-        case .decay, .modulation, .gender, .breath, .lowpass: 0
+        case .breath: 50
+        case .decay, .modulation, .gender, .lowpass: 0
         }
     }
 

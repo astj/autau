@@ -27,6 +27,12 @@ public struct Phrase: Hashable, Sendable {
         var volume: Int
         /// The `P` flag: how far to bring the peak to a common level, in percent.
         var normalize: Int
+        /// The `g` flag: positive for a deeper voice.
+        var gender: Int
+        /// The `B` flag: 50 for the breath of the sample.
+        var breath: Int
+        /// How much of the sample's own ups and downs of pitch to keep, in percent.
+        var modulation: Int
     }
 
     /// Where the phrase's audio starts in the song, and how long it is, in milliseconds.
@@ -127,6 +133,9 @@ private extension Phrase.Segment {
         velocity = Int(score.value(.velocity, of: phoneme.settings) * 0.01 * 100)
         volume = Int(score.value(.volume, of: phoneme.settings) * 0.01 * 100)
         normalize = Int(score.value(.normalize, of: phoneme.settings))
+        gender = Int(score.value(.gender, of: phoneme.settings))
+        breath = Int(score.value(.breath, of: phoneme.settings))
+        modulation = Int(score.value(.modulation, of: phoneme.settings))
         alias = phoneme.alias
         file = oto.file
 
