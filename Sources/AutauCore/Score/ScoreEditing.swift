@@ -71,10 +71,10 @@ extension Score {
     }
 
     /// Splits lyrics as people write them: kana by kana, without punctuation, where "ー" continues the note before.
-    /// Latin letters stay together up to a space.
+    /// Latin letters stay together up to a space. Voicebanks have "ヴ", as Shift-JIS lacks the hiragana.
     public static func syllables(of text: String) -> [String] {
         var syllables: [String] = []
-        for word in text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace) {
+        for word in text.precomposedStringWithCanonicalMapping.replacingOccurrences(of: "ゔ", with: "ヴ").split(whereSeparator: \.isWhitespace) {
             var previous: Character?
             for character in word {
                 if "ー〜～".contains(character) {
