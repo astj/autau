@@ -1,0 +1,130 @@
+// Ported from OpenUtau (MIT, Copyright (c) 2014 StAkira): Pipeline/PhraseSource.cs, Render/RenderPhrase.cs,
+// Classic/ResamplerItem.cs
+import Foundation
+
+/// A run of phonemes without a gap: the unit of rendering. It holds everything rendering depends on,
+/// so equal phrases sound the same.
+public struct Phrase: Hashable, Sendable {
+    /// One sample to cut out, stretch and place.
+    struct Segment: Hashable {
+        var alias: String
+        var file: URL
+        /// Milliseconds in the file; see `Oto`.
+        var offset: Double
+        var consonant: Double
+        var cutoff: Double
+        /// Milliseconds of the stretched sample that come before the phoneme and are left out.
+        var skip: Double
+        /// Length to stretch to, `skip` included.
+        var stretchedLength: Double
+        /// Where it goes, from the start of the phrase's audio.
+        var position: Double
+        var length: Double
+        var fadeIn: Double
+        var fadeOut: Double
+        /// Percent.
+        var velocity: Int
+        var volume: Int
+        /// The `P` flag: how far to bring the peak to a common level, in percent.
+        var normalize: Int
+    }
+
+    /// Where the phrase's audio starts in the song, and how long it is, in milliseconds.
+    public var startMs: Double
+    public var lengthMs: Double
+    var segments: [Segment]
+    /// Hz, per frame.
+    var f0: [Double]
+
+    /// Splits a score into phrases. Notes that cannot be sung are left out and reported in `problems`.
+    static func build(score: Score, voicebank: Voicebank, phonemizer: any Phonemizer) -> (phrases: [Phrase], problems: [RenderProblem]) {
+        let timeAxis = TimeAxis(tempos: score.tempos)
+        let layout = NoteLayout.build(score.notes, timeAxis: timeAxis)
+        let all = Phoneme.build(score: score, layout: layout, timeAxis: timeAxis, voicebank: voicebank, phonemizer: phonemizer)
+        var problems = layout.indices.filter { layout[$0].overlapsPrevious }.map { RenderProblem(noteIndex: $0, kind: .overlappingNote) }
+        problems += all.compactMap { phoneme in
+            phoneme.problem.map { problem in
+                RenderProblem(noteIndex: phoneme.noteIndex, kind: problem == .unknownAlias ? .unknownAlias(phoneme.alias) : .noDuration)
+            }
+        }
+        let phonemes = all.filter { $0.problem == nil }
+        var phrases: [Phrase] = []
+        var start = 0
+        for end in phonemes.indices.map({ $0 + 1 }) where end == phonemes.count || phonemes[end - 1].end != phonemes[end].position {
+            phrases.append(Phrase(phonemes[start..<end], score: score, layout: layout, timeAxis: timeAxis))
+            start = end
+        }
+        return (phrases, problems.sorted { $0.noteIndex < $1.noteIndex })
+    }
+
+    private init(_ phonemes: ArraySlice<Phoneme>, score: Score, layout: [NoteLayout], timeAxis: TimeAxis) {
+        let first = phonemes.first!
+        let last = phonemes.last!
+        let start = first.positionMs - first.preutter
+        startMs = start
+        lengthMs = last.endMs - first.positionMs + first.preutter
+        segments = phonemes.map { Segment($0, note: layout[$0.noteIndex].note, score: score, phraseStart: start) }
+
+        // Pitch bends reach over from the notes next to the phrase.
+        var notes = Array(first.noteIndex...last.noteIndex)
+        while let next = notes.last.map({ $0 + 1 }), next < layout.count, layout[next].extends != nil {
+            notes.append(next)
+        }
+        if let index = notes.first, index > 0, layout[index - 1].end == layout[index].position {
+            notes.insert(index - 1, at: 0)
+        }
+        if let index = notes.last, index + 1 < layout.count, layout[index].end == layout[index + 1].position {
+            notes.append(index + 1)
+        }
+        let leading = max(0, timeAxis.tick(atMilliseconds: first.positionMs) - timeAxis.tick(atMilliseconds: start))
+        let pitchStart = first.position - leading
+        let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
+                                        count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis)
+        f0 = (0..<Int((lengthMs / Worldline.frameMs).rounded(.up))).map { frame in
+            let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * Worldline.frameMs) - pitchStart
+            let index = max(0, tick / PitchCurve.interval)
+            return index < pitches.count ? MusicMath.toneToFrequency(Double(pitches[index]) * 0.01) : 0
+        }
+    }
+}
+
+private extension Phrase.Segment {
+    init(_ phoneme: Phoneme, note: Note, score: Score, phraseStart: Double) {
+        let oto = phoneme.oto!
+        // By way of Float, as OpenUtau has it, which now and then loses a percent.
+        velocity = Int(score.value(.velocity, of: note) * 0.01 * 100)
+        volume = Int(score.value(.volume, of: note) * 0.01 * 100)
+        normalize = Int(score.value(.normalize, of: note))
+        alias = phoneme.alias
+        file = oto.file
+
+        let stretch = pow(2, 1 - Double(velocity) * 0.01)
+        // A preutterance longer than the oto's takes in the audio before the offset, as far as there is any.
+        let pulled = (phoneme.preutter / stretch - oto.preutter).roundedToThousandth.clamped(to: 0...max(0, oto.offset))
+        offset = oto.offset - pulled
+        consonant = oto.consonant + pulled
+        cutoff = oto.cutoff < 0 ? oto.cutoff - pulled : oto.cutoff
+        skip = (oto.preutter + pulled) * stretch - phoneme.preutter
+        let needed = phoneme.durationMs + phoneme.preutter - phoneme.tailIntrude + phoneme.tailOverlap + skip
+        stretchedLength = (max(needed, consonant) / 50 + 0.5).rounded(.up) * 50
+
+        let envelope = phoneme.envelope
+        position = phoneme.positionMs - phoneme.preutter - phraseStart
+        length = Double(envelope[4].x - envelope[0].x)
+        fadeIn = Double(envelope[1].x - envelope[0].x)
+        fadeOut = Double(envelope[4].x - envelope[3].x)
+    }
+}
+
+/// A note that could not be sung as written.
+public struct RenderProblem: Hashable, Sendable {
+    public enum Kind: Hashable, Sendable {
+        case unknownAlias(String)
+        case overlappingNote
+        case noDuration
+        case unreadableSample(String)
+    }
+    /// Index into the score's notes.
+    public var noteIndex: Int
+    public var kind: Kind
+}

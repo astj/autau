@@ -1,0 +1,173 @@
+import AutauTestKit
+import Foundation
+import Testing
+@testable import AutauCore
+
+/// What tools/reference writes: every step of OpenUtau's rendering.
+struct ReferenceDump: Decodable {
+    struct Tempo: Decodable { var position: Int, bpm: Double }
+    struct Point: Decodable { var x: Float, y: Float, shape: String }
+    struct ExpressionValue: Decodable { var abbr: String, value: Float }
+    struct NoteDump: Decodable {
+        var position: Int, clampedDuration: Int, tone: Int, lyric: String, tuning: Int
+        var overlapError: Bool, extendsIndex: Int, extendedDuration: Int, snappedFirstPitchY: Float?
+        var points: [Point], vibrato: [Float], expressions: [ExpressionValue]
+    }
+    struct PhonemeDump: Decodable {
+        var noteIndex: Int, phoneme: String, position: Int, duration: Int, positionMs: Double, durationMs: Double
+        var preutter: Double, overlap: Double, tailIntrude: Double, tailOverlap: Double, error: Bool
+    }
+    struct OtoDump: Decodable {
+        var alias: String, phonetic: String, file: String
+        var offset: Double, consonant: Double, cutoff: Double, preutter: Double, overlap: Double
+    }
+    struct SubbankDump: Decodable { var color: String, prefix: String, suffix: String, tones: [Int] }
+    struct BankDump: Decodable { var name: String, author: String? }
+    struct PhoneDump: Decodable {
+        var phoneme: String, envelope: [[Float]], file: String
+        var offset: Double, consonant: Double, cutoff: Double, skipOver: Double, durRequired: Double
+    }
+    struct PhraseDump: Decodable {
+        var positionMs: Double, durationMs: Double, leadingMs: Double
+        var pitches: [Float], levels: [Double], phones: [PhoneDump], samples: String, offset: Int
+    }
+    var tempos: [Tempo], notes: [NoteDump], phonemes: [PhonemeDump], otos: [OtoDump], subbanks: [SubbankDump], bank: BankDump
+    var phrases: [PhraseDump]
+}
+
+/// A folder made by tools/reference/run.sh, for comparing audio sample by sample and with more songs.
+private let referenceRoot = ProcessInfo.processInfo.environment["AUTAU_REFERENCE"].map { URL(fileURLWithPath: $0) }
+
+/// The synthetic voicebank and its songs.
+enum TestData {
+    static let directory: URL = {
+        if let referenceRoot {
+            return referenceRoot
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("autau-tests-\(ProcessInfo.processInfo.processIdentifier)")
+        try! SyntheticVoicebank.write(to: directory.appendingPathComponent("voicebank"))
+        for song in SampleSongs.all {
+            try! song.data.write(to: directory.appendingPathComponent(song.name + ".ust"))
+        }
+        return directory
+    }()
+    static let voicebank = try! Voicebank(directory: directory.appendingPathComponent("voicebank"))
+}
+
+/// Compares with OpenUtau itself.
+struct ReferenceTests {
+    static let songs = SampleSongs.all.map(\.name) + (referenceRoot == nil ? [] : (1...8).map { "random\($0)" })
+
+    let voicebank = TestData.voicebank
+
+    func load(_ song: String) throws -> (Score, ReferenceDump) {
+        let dump = try referenceRoot?.appendingPathComponent("ref/\(song)/dump.json")
+            ?? #require(Bundle.module.url(forResource: song, withExtension: "json", subdirectory: "Reference"))
+        return (try UST.load(contentsOf: TestData.directory.appendingPathComponent(song + ".ust")),
+                try JSONDecoder().decode(ReferenceDump.self, from: Data(contentsOf: dump)))
+    }
+
+    @Test func voicebankMatches() throws {
+        let (_, dump) = try load("plain")
+        #expect(voicebank.name == dump.bank.name)
+        #expect(voicebank.author == dump.bank.author)
+        #expect(voicebank.otos.count == dump.otos.count)
+        let expected = Dictionary(grouping: dump.otos, by: \.alias)
+        for oto in voicebank.otos {
+            let other = try #require(expected[oto.alias]?.first)
+            #expect(oto.phonetic == other.phonetic)
+            #expect(oto.file.path.hasSuffix("/" + other.file))
+            #expect(equal([oto.offset, oto.consonant, oto.cutoff, oto.preutter, oto.overlap],
+                          [other.offset, other.consonant, other.cutoff, other.preutter, other.overlap]))
+        }
+        #expect(voicebank.subbanks == dump.subbanks.map { Subbank(color: $0.color, prefix: $0.prefix, suffix: $0.suffix, tones: Set($0.tones)) })
+    }
+
+    @Test(arguments: songs) func scoreMatches(_ song: String) throws {
+        let (score, dump) = try load(song)
+        #expect(score.tempos.map(\.position) == dump.tempos.map(\.position))
+        #expect(score.tempos.map(\.bpm) == dump.tempos.map(\.bpm))
+        let layout = NoteLayout.build(score.notes, timeAxis: TimeAxis(tempos: score.tempos))
+        #expect(layout.count == dump.notes.count)
+        let shapes: [String: PitchPoint.Shape] = ["io": .sineInOut, "l": .linear, "i": .sineIn, "o": .sineOut]
+        let expressions: [String: NoteExpression] = ["vel": .velocity, "vol": .volume, "mod": .modulation, "gen": .gender, "bre": .breath,
+                                                 "lpf": .lowpass, "norm": .normalize]
+        for (item, other) in zip(layout, dump.notes) {
+            #expect(equal([item.position, item.duration, item.note.tone, item.note.tuning, item.extends ?? -1, item.extendedDuration],
+                          [other.position, other.clampedDuration, other.tone, other.tuning, other.extendsIndex, other.extendedDuration]))
+            #expect(item.note.lyric == other.lyric)
+            #expect(item.overlapsPrevious == other.overlapError)
+            var points = other.points.map { PitchPoint(x: $0.x, y: $0.y, shape: shapes[$0.shape]!) }
+            points[0].y = other.snappedFirstPitchY ?? points[0].y
+            #expect(item.pitchPoints == points)
+            let vibrato = item.note.vibrato
+            #expect([vibrato.length, vibrato.period, vibrato.depth, vibrato.fadeIn, vibrato.fadeOut, vibrato.shift, vibrato.drift] == other.vibrato)
+            #expect(item.note.expressions == Dictionary(uniqueKeysWithValues: other.expressions.map { (expressions[$0.abbr]!, $0.value) }))
+        }
+    }
+
+    @Test(arguments: songs) func phonemesMatch(_ song: String) throws {
+        let (score, dump) = try load(song)
+        let axis = TimeAxis(tempos: score.tempos)
+        let phonemes = Phoneme.build(score: score, layout: NoteLayout.build(score.notes, timeAxis: axis), timeAxis: axis,
+                                     voicebank: voicebank, phonemizer: LyricPhonemizer())
+        #expect(phonemes.count == dump.phonemes.count)
+        for (phoneme, other) in zip(phonemes, dump.phonemes) {
+            #expect(phoneme.alias == other.phoneme)
+            #expect(equal([phoneme.noteIndex, phoneme.position, phoneme.duration, phoneme.problem == nil ? 0 : 1],
+                          [other.noteIndex, other.position, other.duration, other.error ? 1 : 0]))
+            let values = [phoneme.positionMs, phoneme.durationMs, phoneme.preutter, phoneme.overlap, phoneme.tailIntrude, phoneme.tailOverlap]
+            let others = [other.positionMs, other.durationMs, other.preutter, other.overlap, other.tailIntrude, other.tailOverlap]
+            #expect(worst(values, others) < 1e-6, "\(phoneme.alias): \(values) \(others)")
+        }
+    }
+
+    @Test(arguments: songs) func phrasesMatch(_ song: String) throws {
+        let (score, dump) = try load(song)
+        let (phrases, _) = Phrase.build(score: score, voicebank: voicebank, phonemizer: LyricPhonemizer())
+        #expect(phrases.count == dump.phrases.count)
+        for (phrase, other) in zip(phrases, dump.phrases) {
+            #expect(abs(phrase.startMs - (other.positionMs - other.leadingMs)) < 1e-6)
+            #expect(abs(phrase.lengthMs - (other.durationMs + other.leadingMs)) < 1e-6)
+            #expect(phrase.segments.map(\.alias) == other.phones.map(\.phoneme))
+            for (segment, phone) in zip(phrase.segments, other.phones) {
+                #expect(segment.file.path.hasSuffix("/" + phone.file))
+                let values = [segment.offset, segment.consonant, segment.cutoff, segment.skip, segment.stretchedLength, segment.length]
+                let others = [phone.offset, phone.consonant, phone.cutoff, phone.skipOver, phone.durRequired,
+                              Double(phone.envelope[4][0] - phone.envelope[0][0])]
+                #expect(worst(values, others) < 1e-6, "\(segment.alias): \(values) \(others)")
+            }
+            // Pitches are on 5-tick steps there and on frames here; both only differ in rounding.
+            let range = (other.pitches.min()!, other.pitches.max()!)
+            for f0 in phrase.f0 {
+                let cents = Float(6900 + 1200 * log2(f0 / 440))
+                #expect(cents >= range.0 - 0.01 && cents <= range.1 + 0.01)
+            }
+        }
+    }
+
+    @Test(arguments: songs) func audioMatches(_ song: String) throws {
+        let (score, dump) = try load(song)
+        let renderer = Renderer(voicebank: voicebank)
+        for (phrase, other) in zip(renderer.phrases(of: score).phrases, dump.phrases) {
+            let rendered = try renderer.render(phrase)
+            #expect(rendered.start == other.offset)
+            let levels = stride(from: 0, to: rendered.samples.count, by: 441).map { start in
+                let chunk = rendered.samples[start..<min(start + 441, rendered.samples.count)]
+                return (chunk.reduce(0) { $0 + Double($1) * Double($1) } / Double(chunk.count)).squareRoot()
+            }
+            #expect(levels.count == other.levels.count)
+            #expect(worst(levels, other.levels) < 1e-3)
+
+            guard let referenceRoot else { continue }
+            let file = referenceRoot.appendingPathComponent("ref/\(song)/\(other.samples)")
+            let expected = try Data(contentsOf: file).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+            #expect(rendered.samples.count == expected.count)
+            // Less than a step of 16 bits.
+            #expect(zip(rendered.samples, expected).allSatisfy { abs($0 - $1) < 1.0 / 32768 })
+        }
+    }
+
+    private func equal<T: Equatable>(_ a: [T], _ b: [T]) -> Bool { a == b }
+    private func worst(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max() ?? .infinity }
+}

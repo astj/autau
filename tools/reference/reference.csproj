@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Usage: dotnet build -p:OpenUtauDir=/path/to/OpenUtau. See README.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <!-- OpenUtau.Core opens its internals to an assembly of this name. -->
+    <AssemblyName>OpenUtau.Test</AssemblyName>
+    <RootNamespace>Autau.Reference</RootNamespace>
+    <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(OpenUtauDir)/OpenUtau.Core/OpenUtau.Core.csproj" />
+  </ItemGroup>
+  <PropertyGroup>
+    <NativeFolder Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</NativeFolder>
+    <NativeFolder Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</NativeFolder>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(OpenUtauDir)/runtimes/$(NativeFolder)/native/*worldline*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

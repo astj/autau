@@ -1,0 +1,75 @@
+// Ported from OpenUtau (MIT, Copyright (c) 2014 StAkira): Util/TimeAxis.cs
+import Foundation
+
+public struct TempoChange: Codable, Hashable, Sendable {
+    /// In ticks from the start of the song.
+    public var position: Int
+    public var bpm: Double
+
+    public init(position: Int, bpm: Double) {
+        self.position = position
+        self.bpm = bpm
+    }
+}
+
+/// Converts between ticks and milliseconds under tempo changes.
+public struct TimeAxis: Sendable {
+    public static let ticksPerQuarter = 480
+
+    private struct Segment {
+        var tickPos: Int
+        var bpm: Double
+        var tickEnd = Int.max
+        var msPos = 0.0
+        var msEnd = Double.greatestFiniteMagnitude
+        var msPerTick = 0.0
+        var ticksPerMs = 0.0
+    }
+
+    private let segments: [Segment]
+
+    /// Changes at the same tick override each other in order; a tempo that is not positive repeats the one before it.
+    public init(tempos: [TempoChange]) {
+        var segments = [Segment(tickPos: 0, bpm: 0)]
+        for tempo in tempos where tempo.position >= 0 {
+            if let index = segments.firstIndex(where: { $0.tickPos >= tempo.position }) {
+                if segments[index].tickPos == tempo.position {
+                    segments[index].bpm = tempo.bpm
+                } else {
+                    segments.insert(Segment(tickPos: tempo.position, bpm: tempo.bpm), at: index)
+                }
+            } else {
+                segments.append(Segment(tickPos: tempo.position, bpm: tempo.bpm))
+            }
+        }
+        for i in segments.indices {
+            if !(segments[i].bpm.isFinite && segments[i].bpm > 0) {
+                segments[i].bpm = i == 0 ? 120 : segments[i - 1].bpm
+            }
+            let ticksPerQuarter = Double(Self.ticksPerQuarter)
+            segments[i].msPerTick = 60 * 1000 / (segments[i].bpm * ticksPerQuarter)
+            segments[i].ticksPerMs = segments[i].bpm * ticksPerQuarter / (60 * 1000)
+            if i > 0 {
+                let previous = segments[i - 1]
+                segments[i].msPos = previous.msPos + Double(segments[i].tickPos - previous.tickPos) * previous.msPerTick
+                segments[i - 1].tickEnd = segments[i].tickPos
+                segments[i - 1].msEnd = segments[i].msPos
+            }
+        }
+        self.segments = segments
+    }
+
+    public func milliseconds(atTick tick: Double) -> Double {
+        let segment = segments.first { Double($0.tickPos) == tick || Double($0.tickEnd) > tick } ?? segments[segments.count - 1]
+        return segment.msPos + segment.msPerTick * (tick - Double(segment.tickPos))
+    }
+
+    public func milliseconds(atTick tick: Int) -> Double { milliseconds(atTick: Double(tick)) }
+
+    /// The nearest tick.
+    public func tick(atMilliseconds ms: Double) -> Int {
+        let segment = segments.first { $0.msPos == ms || $0.msEnd > ms } ?? segments[segments.count - 1]
+        let tick = Double(segment.tickPos) + (ms - segment.msPos) * segment.ticksPerMs
+        return tick.isFinite ? Int(clamping: tick.roundedToEven) : segment.tickPos
+    }
+}
