@@ -2,7 +2,7 @@
 
 UTAU 音源を Logic Pro で歌わせる Audio Unit を目指す、開発初期のプロジェクトです。合成エンジンと音源まわりの処理は [OpenUtau](https://github.com/openutau/OpenUtau) を元にしています。
 
-今できるのは、UST や MIDI ファイルのメロディを読み込み、歌詞を入れて、UTAU 音源で鳴らすところまでです。Audio Unit は macOS の自動テストで Apple の検証ツール `auval` に合格していますが、**Logic Pro での動作はまだ確認していません。** 音符を編集する画面もまだありません。設計と進み具合は [docs/design.md](docs/design.md) にあります。
+今できるのは、ピアノロールでメロディを打ち込むか UST や MIDI ファイルから読み込み、歌詞を入れて、UTAU 音源で鳴らすところまでです。Logic を使わずに試せる iPad アプリもあります。Audio Unit は macOS の自動テストで Apple の検証ツール `auval` に合格していますが、**Logic Pro での動作はまだ確認していません。**設計と進み具合は [docs/design.md](docs/design.md) にあります。
 
 ## Audio Unit
 
@@ -14,6 +14,16 @@ auval -v aumu utau Astj
 ```
 
 ソフトウェア音源の「astj」の中に「autau」として現れます。音源フォルダと、UST か MIDI ファイルを選ぶと、Logic の再生位置に合わせて歌います。テンポは曲のファイルに書かれたものを使うので、Logic のテンポを同じにしてください。
+
+## iPad アプリ
+
+曲を打ち込み、歌詞を入れ、鳴らし、保存して、wav に書き出せます。まだシミュレータでしか動かしていません。Xcode が必要です。
+
+```
+tools/run-ipad-app.sh <シミュレータの UDID>
+```
+
+音源は、zip ファイルか、`oto.ini` のあるフォルダのまま取り込めます。初めて開いたときは、機械で作ったテスト用の音源が入ります。
 
 ## コマンドラインツール
 

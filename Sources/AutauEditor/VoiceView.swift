@@ -3,6 +3,9 @@ import AutauCore
 import SwiftUI
 
 /// How the selected notes are sung or, with none selected, the whole song.
+///
+/// The names are those of UTAU and OpenUtau, so that what is written about them helps here too.
+/// What they mean is in the explanations.
 struct VoiceView: View {
     @ObservedObject var model: EditorModel
 
@@ -10,9 +13,10 @@ struct VoiceView: View {
         let content = model.content
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text(content.selection.isEmpty ? "声（曲全体）" : "声（選択中の \(content.selection.count) 音）").font(.headline)
+                Text(content.selection.isEmpty ? "音符のプロパティ（曲全体）" : "音符のプロパティ（選択中の \(content.selection.count) 音）").font(.headline)
+                Text("名前をタップすると、説明が出ます。").font(.caption).foregroundColor(.secondary)
                 ForEach(Self.expressions, id: \.expression) { item in
-                    ValueRow(title: item.title, range: item.expression.range, value: content.value(of: item.expression),
+                    ValueRow(label: item.label, range: item.expression.range, value: content.value(of: item.expression),
                              reset: content.isSet(item.expression) ? { model.change { $0.set(nil, for: item.expression) } } : nil) { value in
                         model.change { $0.set(value, for: item.expression) }
                     }
@@ -24,41 +28,60 @@ struct VoiceView: View {
                     }
                     if vibrato.length > 0 {
                         ForEach(VibratoValue.allCases, id: \.self) { kind in
-                            ValueRow(title: kind.title, range: kind.range, value: kind.value(in: vibrato)) { value in
+                            ValueRow(label: kind.label, range: kind.range, value: kind.value(in: vibrato)) { value in
                                 model.change { $0.setVibrato(value, for: kind) }
                             }
                         }
                     }
                 } else {
-                    Text("音符を選ぶと、その音符だけの声とビブラートを決められます。").font(.callout).foregroundColor(.secondary)
+                    Text("音符を選ぶと、その音符だけの値とビブラートを決められます。").font(.callout).foregroundColor(.secondary)
                 }
             }
             .padding()
         }
-        .frame(width: 440)
-        .frame(minHeight: 280, idealHeight: content.vibrato.map { $0.length > 0 ? 620 : 400 } ?? 400)
+        .frame(width: 500)
+        .frame(minHeight: 280, idealHeight: content.vibrato.map { $0.length > 0 ? 760 : 460 } ?? 460)
     }
 
-    private static let expressions: [(expression: NoteExpression, title: String)] = [
-        (.volume, "音量"), (.velocity, "子音の速さ"), (.gender, "ジェンダー"), (.breath, "息"), (.lowpass, "こもり"), (.modulation, "元の揺れ"),
+    private static let expressions: [(expression: NoteExpression, label: ValueLabel)] = [
+        (.volume, .init("音量", "VOL", "音符の音の大きさ。100 が標準です。")),
+        (.velocity, .init("子音速度", "VEL", "子音の速さ。100 が標準で、大きいほど子音が短く、小さいほど長くなります。")),
+        (.modulation, .init("モジュレーション", "MOD", "録音した声がもともと持つ音程の揺れを、どれだけ残すか。0 で揺れをなくし、100 でそのまま残します。")),
+        (.gender, .init("gender", "GEN / g フラグ", "声の太さ。＋で太く低い声、−で細く高い声の感じになります。音の高さは変わりません。")),
+        (.breath, .init("breath", "BRE / B フラグ", "息の成分の量。50 で録音のまま、大きいほど息が多く、小さいほど少なくなります。")),
     ]
 }
 
+private struct ValueLabel {
+    var name: String
+    /// Its unit, or what else it is called.
+    var note: String
+    var explanation: String
+
+    init(_ name: String, _ note: String, _ explanation: String) {
+        self.name = name
+        self.note = note
+        self.explanation = explanation
+    }
+}
+
 private extension VibratoValue {
-    var title: String {
+    var label: ValueLabel {
         switch self {
-        case .length: "長さ (%)"
-        case .depth: "深さ (セント)"
-        case .period: "周期 (ミリ秒)"
-        case .fadeIn: "入り (%)"
-        case .fadeOut: "抜け (%)"
+        case .length: .init("長さ", "%", "ビブラートをかける長さ。音符の長さに対する割合で、音符の終わり側にかかります。")
+        case .period: .init("周期", "ms", "1 回の揺れにかかる時間。小さいほど速く揺れます。")
+        case .depth: .init("深さ", "cent", "揺れの幅。中心からの高さで、100 cent が半音です。")
+        case .fadeIn: .init("入", "%", "揺れが始まってから、決めた深さに達するまで。ビブラートの長さに対する割合です。")
+        case .fadeOut: .init("出", "%", "揺れが小さくなり始めてから、終わるまで。ビブラートの長さに対する割合です。")
+        case .shift: .init("位相", "%", "揺れを波のどこから始めるか。1 周期に対する割合です。")
+        case .drift: .init("高さ", "%", "揺れの中心を上下にずらす量。深さに対する割合です。")
         }
     }
 }
 
 /// A slider that changes the song when it is let go, so that each drag is one step to undo.
 private struct ValueRow: View {
-    var title: String
+    var label: ValueLabel
     var range: ClosedRange<Float>
     var value: Float
     var reset: (() -> Void)?
@@ -66,12 +89,34 @@ private struct ValueRow: View {
     @State private var isHeld = false
     /// While the slider is held.
     @State private var held: Float?
+    @State private var isExplained = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            row
+            if isExplained {
+                Text(label.explanation).font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
-            Text(title).frame(width: 110, alignment: .leading)
+            // An iPad shows no help for what is touched.
+            Button { isExplained.toggle() } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(label.name).foregroundColor(.primary)
+                    Text(label.note).font(.caption2).foregroundColor(.secondary)
+                }
+                .frame(width: 140, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(label.explanation)
+            .accessibilityLabel("\(label.name)の説明")
             Slider(value: Binding(get: { held ?? value }, set: { move(to: $0.rounded()) }), in: range) {
-                Text(title)
+                Text(label.name)
             } onEditingChanged: { isEditing in
                 isHeld = isEditing
                 guard !isEditing, let new = held else { return }
@@ -79,10 +124,11 @@ private struct ValueRow: View {
                 if new != value { set(new) }
             }
             .labelsHidden()
+            .accessibilityHint(label.explanation)
             Text(String(format: "%.0f", held ?? value)).monospacedDigit().frame(width: 40, alignment: .trailing)
             Button { reset?() } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("\(title)を元に戻す")
+                .accessibilityLabel("\(label.name)を元に戻す")
                 .opacity(reset == nil ? 0 : 1)
                 .disabled(reset == nil)
         }

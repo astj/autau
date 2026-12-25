@@ -22,7 +22,7 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 
 - `AutauCore` は譜面・音源・合成・再生だけを持ち、Audio Unit にも画面にも依存させない。`Instrument` もホストと画面を知らない。
 - `AutauEditor` は `Instrument` と編集画面。プラグインと iPad アプリ（`app/`）が同じ画面を開くので、どちらで動いているかで分けるのは `EditorPlayer` の有無だけにする。
-- Linux でビルドされないのは、`AutauEditor` の SwiftUI を使うファイル（`EditorModel`、`EditorView`、`PianoRollView`）、`Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行、`app/`。計算や判断はここに置かず、`PianoRollLayout` のように Linux でもテストできる側に置く。
+- Linux でビルドされないのは、`AutauEditor` の SwiftUI を使うファイル（`EditorModel`、`EditorView`、`EditorTools`、`PianoRollView`、`VoiceView`）、`Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行、`app/`。計算や判断はここに置かず、`PianoRollLayout` のように Linux でもテストできる側に置く。
 - 合成エンジン（C/C++）は worldline-kit を直し、`Package.swift` の `revision` を上げる。手元で試すときは `swift package edit worldline-kit --path <フォルダ>`。
 - 音は OpenUtau（WORLDLINE-R）に合わせる。変えるときは意図した違いとして design.md に書く。
 - .NET の `Math.Round` は偶数丸めなので、移植では `.rounded(.toNearestOrEven)` を使う。
@@ -43,3 +43,7 @@ swift test --skip-build -c release -Xswiftc -enable-testing
 - Mac で組み立てて確かめる: `tools/build-component.sh --install && auval -v aumu utau Astj && swift tools/check-view.swift`
 - iPad アプリを組み立ててシミュレータで開く: `tools/run-ipad-app.sh <UDID> [-song plain]`（曲の名前は `SampleSongs`）
 - macOS の CI: `gh api -X POST repos/astj/autau/actions/workflows/macos.yml/dispatches -f ref=main`
+
+## 画面の名前
+
+パラメータや道具の名前は UTAU / OpenUtau のものをそのまま使う。わかりやすく言い換えない。説明はツールチップなどの補助情報で出す。合成に反映されない設定は画面に出さない。

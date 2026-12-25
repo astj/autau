@@ -1,9 +1,9 @@
 import AutauCore
 import Foundation
 
-/// The numbers of a vibrato that can be set.
+/// The numbers of a vibrato that can be set, in UTAU's order.
 enum VibratoValue: CaseIterable, Sendable {
-    case length, depth, period, fadeIn, fadeOut
+    case length, period, depth, fadeIn, fadeOut, shift, drift
 
     /// Shorter vibratos than the lowest length are turned off instead.
     var range: ClosedRange<Float> {
@@ -11,7 +11,8 @@ enum VibratoValue: CaseIterable, Sendable {
         case .length: 5...100
         case .depth: 5...200
         case .period: 50...500
-        case .fadeIn, .fadeOut: 0...100
+        case .fadeIn, .fadeOut, .shift: 0...100
+        case .drift: -100...100
         }
     }
 
@@ -22,6 +23,8 @@ enum VibratoValue: CaseIterable, Sendable {
         case .period: vibrato.period
         case .fadeIn: vibrato.fadeIn
         case .fadeOut: vibrato.fadeOut
+        case .shift: vibrato.shift
+        case .drift: vibrato.drift
         }
     }
 }
@@ -35,7 +38,7 @@ extension Vibrato {
         // The fade that is set stays as it is set, and the other one gives way.
         let fadeOut = kind == .fadeIn ? min(fadeOut, 100 - value) : pick(.fadeOut, fadeOut)
         return Vibrato(length: pick(.length, length), period: pick(.period, period), depth: pick(.depth, depth),
-                       fadeIn: pick(.fadeIn, fadeIn), fadeOut: fadeOut, shift: shift, drift: drift)
+                       fadeIn: pick(.fadeIn, fadeIn), fadeOut: fadeOut, shift: pick(.shift, shift), drift: pick(.drift, drift))
     }
 }
 

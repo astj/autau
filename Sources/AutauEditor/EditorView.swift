@@ -130,7 +130,7 @@ public struct EditorView: View {
     private var emptySong: some View {
         VStack(spacing: 10) {
             Text("曲がありません").font(.headline)
-            Button("鉛筆で書く") { model.settings.tool = .draw }
+            Button("ペンツールで書く") { model.settings.tool = .draw }
             Button("UST / MIDI を開く…") { pick(.song) }
         }
         .padding(20)
@@ -231,7 +231,7 @@ private struct SettingsView: View {
             }
             .disabled(model.document.score.tempos.contains { $0.position == model.cursorTick })
             Divider()
-            Text("歌詞をまとめて入れる").font(.headline)
+            Text("歌詞の一括編集").font(.headline)
             HStack {
                 TextField("\(model.selection.isEmpty ? "先頭" : "選択中")の音符から順に（例: かえるのうたが）", text: $lyrics)
                     .textFieldStyle(.roundedBorder)
