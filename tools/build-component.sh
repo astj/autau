@@ -15,6 +15,7 @@ cp packaging/Info.plist "$component/Contents/"
 printf 'BNDL????' > "$component/Contents/PkgInfo"
 cp "$library" "$component/Contents/MacOS/autau"
 cp LICENSE THIRD_PARTY_NOTICES.md "$component/Contents/Resources/"
+cp .build/checkouts/worldline-kit/THIRD_PARTY_NOTICES.md "$component/Contents/Resources/THIRD_PARTY_NOTICES-worldline-kit.md"
 codesign --force --sign "${CODESIGN_IDENTITY:--}" "$component"
 echo "Built $component"
 

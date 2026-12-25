@@ -12,27 +12,13 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
+        // The synthesis engine of OpenUtau.
+        .package(url: "https://github.com/astj/worldline-kit", revision: "79a8d18ba7974531333b07b8442d55bd841f1b82"),
     ],
     targets: [
-        // Vendored engine code. See THIRD_PARTY_NOTICES.md for origins and local changes.
-        .target(
-            name: "CWorld",
-            exclude: ["LICENSE.txt"]
-        ),
-        .target(
-            name: "CPyin",
-            exclude: ["libgvps/LICENSE"],
-            cSettings: [.define("FP_TYPE", to: "double"), .headerSearchPath(".")]
-        ),
-        .target(
-            name: "CWorldline",
-            dependencies: ["CWorld", "CPyin"],
-            exclude: ["LICENSE.txt"],
-            cxxSettings: [.define("FP_TYPE", to: "double"), .headerSearchPath(".")]
-        ),
         // What runs on the audio thread.
         .target(name: "CRenderKernel"),
-        .target(name: "AutauCore", dependencies: ["CRenderKernel", "CWorldline", "Yams"]),
+        .target(name: "AutauCore", dependencies: ["CRenderKernel", .product(name: "CWorldline", package: "worldline-kit"), "Yams"]),
         // The Audio Unit. Builds without a Mac too, except for the view.
         .target(
             name: "CAppleAudio",
@@ -51,6 +37,5 @@ let package = Package(
         // Stands in for a host.
         .target(name: "CAudioUnitHost", dependencies: ["CAppleAudio"]),
         .testTarget(name: "AutauPluginTests", dependencies: ["AutauPlugin", "AutauTestKit", "CAudioUnit", "CAudioUnitHost"]),
-    ],
-    cxxLanguageStandard: .cxx17
+    ]
 )

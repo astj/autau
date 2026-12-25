@@ -12,7 +12,7 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 
 ## してはいけないこと
 
-- **GPL のコードを入れない。** 特に OpenUtau の `cpp/worldline` にある `spline.h`。このリポジトリは MIT で公開している。取り込んだコードは `THIRD_PARTY_NOTICES.md` に書く。
+- **GPL のコードを入れない。** 特に OpenUtau の `cpp/worldline` にある `spline.h`（合成エンジンは [worldline-kit](https://github.com/astj/worldline-kit) にあり、そこで外してある）。このリポジトリは MIT で公開している。取り込んだコードは `THIRD_PARTY_NOTICES.md` に書く。
 - **音源、他人の UST、それらから作った wav を commit しない。** 手元の音源で試した結果も同じ。テストには `AutauTestKit` が作る音源を使う。
 - **壊れたファイルでホストを落とさない。** 読み込んだ数値は、使う前に範囲を確かめる。読み込む形式を増やしたら `DamagedFileTests` にも足す。
 - **オーディオスレッド（`ark_process` と、描画の呼び出し）で、確保・ロック・Swift の実行をしない。** 例外はオフライン描画で合成を待つときだけ。
@@ -22,6 +22,7 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 
 - `AutauCore` は譜面・音源・合成・再生だけを持ち、Audio Unit にも画面にも依存させない。`Instrument` もホストと画面を知らない。
 - macOS でしかビルドされないのは `Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行だけ。ロジックはここに置かず、Linux でもテストできる側に置く。
+- 合成エンジン（C/C++）は worldline-kit を直し、`Package.swift` の `revision` を上げる。手元で試すときは `swift package edit worldline-kit --path <フォルダ>`。
 - 音は OpenUtau（WORLDLINE-R）に合わせる。変えるときは意図した違いとして design.md に書く。
 - .NET の `Math.Round` は偶数丸めなので、移植では `.rounded(.toNearestOrEven)` を使う。
 - Linux 用の `CAppleAudio` は Apple のヘッダの代わりの自前の宣言。必要になったものだけ足す。ヘッダの中身を写さない。

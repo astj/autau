@@ -11,7 +11,7 @@ UTAU 音源を Logic Pro 上で歌わせる Audio Unit を作る。参照実装�
 ## 1. 方針
 
 1. **譜面はプラグインの中に持つ。** Logic の MIDI をリアルタイムに歌わせる方式は採らない（理由は 2 章）。
-2. **合成エンジンは移植せず、C/C++ をそのまま使う。** OpenUtau の `cpp/worldline` と WORLD を SwiftPM の C++ ターゲットにする。
+2. **合成エンジンは移植せず、C/C++ をそのまま使う。** OpenUtau の `cpp/worldline` と WORLD を SwiftPM のパッケージ [worldline-kit](https://github.com/astj/worldline-kit) にまとめ、依存として使う。
 3. **それ以外（音源の読み込み、音素化、タイミング、ピッチ、フレーズ合成）は Swift で書き直す。** OS 非依存のパッケージにし、Linux で開発とテストを完結させる。
 4. **AU の層は薄く保つ。** 本物のホストがないと試せないため、ここにロジックを置かない。
 5. **本家を正解データの生成元にする。** 同じ入力を OpenUtau に与え、中間結果と波形を比較する。
@@ -66,7 +66,7 @@ Logic Pro
           ├ Phonemizer  歌詞 → 音素（エイリアス）
           ├ Timing      先行発声・オーバーラップ・エンベロープ
           ├ Phrase      ピッチ曲線、フレーズ分割、キャッシュキー
-          ├ Engine      フレーズ合成 → CWorldline (C++) / CPyin (C)
+          ├ Engine      フレーズ合成 → worldline-kit (C/C++)
           └ Playback    差分合成とキャッシュ、カーネルへの受け渡し
   autau-cli                   譜面 + 音源 → wav（開発・回帰テスト用）
 ```
@@ -168,8 +168,8 @@ M1 の時点で反映していないもの（最初の 2 つは OpenUtau の WOR
 
 ## 5. 分かっている落とし穴
 
-- **`spline.h` は GPL v2+。** worldline の tension 計算（`model/effects.cpp`）1 か所だけで使われている。自前の実装に置き換えた。エンジンを更新するときも、このファイルを持ち込まない。
-- **WORLD の乱数はグローバル変数。** 並列に呼ぶとデータ競合になり、結果も再現しない。`thread_local` に変えてある。
+- **`spline.h` は GPL v2+。** worldline の tension 計算（`model/effects.cpp`）1 か所だけで使われている。worldline-kit で自前の実装に置き換えた。エンジンを更新するときも、このファイルを持ち込まない。
+- **WORLD の乱数はグローバル変数。** 並列に呼ぶとデータ競合になり、結果も再現しない。worldline-kit で `thread_local` に変えてある。
 - **丸めの違い。** .NET の `Math.Round` は既定で偶数丸め、Swift の `rounded()` は四捨五入。`.toNearestOrEven` を使う。
 - **ファイル名の NFC/NFD。** oto.ini の表記と実ファイル名の正規化が食い違うことがある。本家も個別に対処している。
 - **「〜」の変換先。** Shift-JIS の波ダッシュは、環境により別の文字になりうる。macOS でも同じ結果になるか確認する。
