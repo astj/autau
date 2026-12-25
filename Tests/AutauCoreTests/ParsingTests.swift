@@ -99,6 +99,15 @@ struct TimeAxisTests {
 }
 
 struct WaveFileTests {
+    @Test func loudSongsAreTurnedDown() {
+        let quiet = WaveFile(samples: [0.5, -1]).withoutClipping()
+        #expect(quiet.file.samples == [0.5, -1] && quiet.reduction == 0)
+        let loud = WaveFile(samples: [0.5, -2, .nan], sampleRate: 48000).withoutClipping()
+        #expect(loud.file.samples[..<2] == [0.25, -1] && loud.file.sampleRate == 48000)
+        #expect(abs(loud.reduction - 6.02) < 0.01)
+        #expect(WaveFile(samples: []).withoutClipping().reduction == 0)
+    }
+
     @Test(arguments: [WaveFile.SampleFormat.int16, .float32]) func roundTrip(_ format: WaveFile.SampleFormat) throws {
         let samples = (0..<1000).map { sin(Float($0) * 0.1) * 0.9 }
         let file = try WaveFile(WaveFile(samples: samples, sampleRate: 48000).data(as: format))

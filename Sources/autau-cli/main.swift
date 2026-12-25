@@ -22,7 +22,9 @@ case ("render", 4):
         let voicebank = try Voicebank(directory: paths[0])
         let score = try SongFile.load(contentsOf: paths[1])[0]
         let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer).render(score)
-        try WaveFile(samples: audio).data().write(to: paths[2])
+        let (file, reduction) = WaveFile(samples: audio).withoutClipping()
+        try file.data().write(to: paths[2])
+        if reduction > 0 { print("turned down by \(String(format: "%.1f", reduction)) dB to avoid clipping") }
         for problem in problems {
             FileHandle.standardError.write(Data("note \(problem.noteIndex) (\(score.notes[problem.noteIndex].lyric)): \(problem.kind)\n".utf8))
         }

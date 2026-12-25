@@ -21,6 +21,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var activity: String?
     @Published var error: String?
     @Published var export: WaveDocument?
+    /// By how many decibels the exported song was turned down.
+    private(set) var exportReduction = 0.0
     /// The file of the song; nil for a sample, which is not kept.
     @Published private(set) var current: URL?
 
@@ -222,10 +224,11 @@ final class Workspace: ObservableObject {
             let session = instrument.session
             let instrument = instrument
             let document = instrument.document
-            let (mixdown, data) = await Task.detached {
+            let (mixdown, data, reduction) = await Task.detached {
                 instrument.waitUntilFinished()
                 let mixdown = session.mixdown()
-                return (mixdown, mixdown.audio.data())
+                let (file, reduction) = mixdown.audio.withoutClipping()
+                return (mixdown, file.data(), reduction)
             }.value
             activity = nil
             if !mixdown.isFinished || mixdown.score != document.score || instrument.document.voicebankPath != document.voicebankPath {
@@ -235,6 +238,7 @@ final class Workspace: ObservableObject {
             } else if mixdown.audio.samples.isEmpty {
                 error = "歌える音がないため、書き出していません。音源と歌詞を確かめてください。"
             } else {
+                exportReduction = reduction
                 closeSheet { self.export = WaveDocument(data: data) }
             }
             installNext()
