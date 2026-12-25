@@ -2,28 +2,55 @@
 import CWorldline
 import Foundation
 
-/// The WORLDLINE-R synthesizer: samples are analyzed, stretched and blended as WORLD features, and a phrase is
+/// The WORLDLINE-R synthesizers: samples are analyzed, stretched and blended as WORLD features, and a phrase is
 /// synthesized from them in one go.
-enum Worldline {
+struct Worldline {
+    /// WORLDLINE-R.
+    static let r = Worldline(hopSize: 441, usesHarmonics: false, longestPhraseMs: 10 * 60 * 1000)
+    /// WORLDLINE-R1.1, which makes the voice from the harmonic part of the samples and the noise on its own.
+    static let r11 = Worldline(hopSize: 220, usesHarmonics: true, longestPhraseMs: 2 * 60 * 1000)
+
     static let sampleRate = 44100
-    static let hopSize = 441
     static let fftSize = 2048
     static let bins = fftSize / 2 + 1
-    static let frameMs = config.frame_ms
-    static let f0Floor = Double(config.f0_floor)
+    /// Frames below this pitch are unvoiced.
+    static let f0Floor = Double(r.config.f0_floor)
 
-    fileprivate static let config = {
+    /// Samples from one frame to the next.
+    let hopSize: Int
+    let frameMs: Double
+    /// Whether samples come with their harmonic part.
+    let usesHarmonics: Bool
+    /// Memory for a phrase grows with its length: rendering takes about 6 MB for a second with R, and 18 MB with R1.1.
+    let longestPhraseMs: Double
+    private let config: AnalysisConfig
+
+    private init(hopSize: Int, usesHarmonics: Bool, longestPhraseMs: Double) {
         var config = AnalysisConfig()
-        InitAnalysisConfig(&config, Int32(sampleRate), Int32(hopSize), Int32(fftSize))
-        return config
-    }()
+        InitAnalysisConfig(&config, Int32(Self.sampleRate), Int32(hopSize), Int32(Self.fftSize))
+        self.config = config
+        self.hopSize = hopSize
+        self.usesHarmonics = usesHarmonics
+        self.longestPhraseMs = longestPhraseMs
+        frameMs = config.frame_ms
+    }
 
     /// Frames of WORLD parameters; the envelopes have `bins` values per frame.
     struct Features {
         var f0: [Double]
         var spectrum: [Double]
         var aperiodicity: [Double]
+        /// The spectrum of the harmonic part; empty without one.
+        var harmonicSpectrum: [Double]
         var count: Int { f0.count }
+
+        /// The same on every frame. The harmonic spectrum is like the other one.
+        init(f0: [Double], spectrum: Double = 0, aperiodicity: Double = 0, hasHarmonics: Bool) {
+            self.f0 = f0
+            self.spectrum = .init(repeating: spectrum, count: f0.count * bins)
+            self.aperiodicity = .init(repeating: aperiodicity, count: f0.count * bins)
+            harmonicSpectrum = hasHarmonics ? self.spectrum : []
+        }
     }
 
     /// How the voice is changed on each frame.
@@ -31,63 +58,85 @@ enum Worldline {
         /// As the engine takes them: from 0 to 1, with 0.5 for no change.
         var gender: [Double]
         var breathiness: [Double]
+        /// How much slower than the sample it goes.
+        var stretch: [Double]
     }
 
     // MARK: Engine calls
 
     /// pYIN pitch, 0 where unvoiced.
-    static func estimateF0(_ samples: [Float]) -> [Double] {
+    func estimateF0(_ samples: [Float]) -> [Double] {
         // The engine cannot take less than a frame.
         guard samples.count > hopSize else { return silentF0(sampleCount: samples.count) }
-        var f0 = [Double](repeating: 0, count: Int(F0FrameCount(Int32(samples.count), Int32(sampleRate), frameMs, 2)))
-        let count = F0(samples, Int32(samples.count), Int32(sampleRate), frameMs, 2, &f0)
+        var f0 = [Double](repeating: 0, count: Int(F0FrameCount(Int32(samples.count), Int32(Self.sampleRate), frameMs, 2)))
+        let count = F0(samples, Int32(samples.count), Int32(Self.sampleRate), frameMs, 2, &f0)
         f0.removeLast(f0.count - Int(count))
         return f0
     }
 
-    static func silentF0(sampleCount: Int) -> [Double] {
-        [Double](repeating: 0, count: Int(F0FrameCount(Int32(sampleCount), Int32(sampleRate), frameMs, -1)))
+    func silentF0(sampleCount: Int) -> [Double] {
+        [Double](repeating: 0, count: Int(F0FrameCount(Int32(sampleCount), Int32(Self.sampleRate), frameMs, -1)))
     }
 
-    static func analyze(_ samples: [Float], f0: [Double]) -> Features {
+    /// - Parameter harmonics: the harmonic part of the samples, for the engine that uses it.
+    func analyze(_ samples: [Float], harmonics: [Float]?, f0: [Double]) -> Features {
+        precondition(usesHarmonics == (harmonics != nil) && (harmonics ?? samples).count == samples.count)
         var samples = samples
-        var features = Features(f0: f0, spectrum: .init(repeating: 0, count: f0.count * bins),
-                                aperiodicity: .init(repeating: 0, count: f0.count * bins))
+        var features = Features(f0: f0, hasHarmonics: usesHarmonics)
         var f0 = f0
         withUnsafePointer(to: config) { config in
-            WorldAnalysisF0In(config, &samples, Int32(samples.count), &f0, Int32(f0.count), &features.spectrum, &features.aperiodicity)
+            if let harmonics {
+                HnAnalysisF0In(config, samples, harmonics, Int32(samples.count), &f0, Int32(f0.count),
+                               &features.spectrum, &features.harmonicSpectrum, &features.aperiodicity)
+            } else {
+                WorldAnalysisF0In(config, &samples, Int32(samples.count), &f0, Int32(f0.count), &features.spectrum, &features.aperiodicity)
+            }
         }
         return features
     }
 
-    static func synthesize(_ features: Features, voice: Voice) -> [Float] {
+    /// - Parameter seed: of the noise, for the engine that makes its own.
+    func synthesize(_ features: Features, voice: Voice, seed: UInt64) -> [Float] {
         let count = features.count
+        let (bins, fftSize, sampleRate) = (Int32(Self.bins), Int32(Self.fftSize), Int32(Self.sampleRate))
         var features = features
         var voice = voice
-        var output = [Double](repeating: 0, count: Int(WorldSynthesisSampleCount(Int32(count), frameMs, Int32(sampleRate))))
+        var output = [Double](repeating: 0, count: Int(WorldSynthesisSampleCount(Int32(count), frameMs, sampleRate)))
         var tension = [Double](repeating: 0.5, count: count)
         var voicing = [Double](repeating: 1, count: count)
-        _ = WorldSynthesis(&features.f0, Int32(count), &features.spectrum, false, Int32(bins), &features.aperiodicity, false, Int32(fftSize),
-                           frameMs, Int32(sampleRate), &output, &voice.gender, &tension, &voice.breathiness, &voicing)
+        if usesHarmonics {
+            _ = WorldSynthesisContinuousNoise(&features.f0, Int32(count), &features.spectrum, &features.harmonicSpectrum, &features.aperiodicity,
+                                              &voice.stretch, fftSize, Int32(hopSize), sampleRate, seed, &output,
+                                              &voice.gender, &tension, &voice.breathiness, &voicing)
+        } else {
+            _ = WorldSynthesis(&features.f0, Int32(count), &features.spectrum, false, bins, &features.aperiodicity, false, fftSize,
+                               frameMs, sampleRate, &output, &voice.gender, &tension, &voice.breathiness, &voicing)
+        }
         return output.map { Float($0) }
     }
 }
 
-/// A sample file decoded, with its pitch.
+/// A sample file decoded, with its pitch on the frames of an engine.
 struct SourceSample {
+    let engine: Worldline
     var samples: [Float]
+    /// The harmonic part of the samples, for the engine that uses it.
+    var harmonics: [Float]?
     var f0: [Double]
     /// Of the voiced frames.
     let averageF0: Double
     var peak: Float
 
-    init(contentsOf file: URL) throws {
+    /// WORLDLINE-R1.1 when there is a separator, and R without one.
+    init(contentsOf file: URL, separator: HarmonicSeparator? = nil) throws {
+        engine = separator == nil ? .r : .r11
         samples = try WaveFile(contentsOf: file).resampled(to: Worldline.sampleRate).samples
         peak = samples.lazy.map(abs).max() ?? 0
+        harmonics = try separator?.harmonic(of: samples)
         if let frequencies = FrequencyFile(forWav: file) {
-            f0 = Self.f0(from: frequencies, sampleCount: samples.count)
+            f0 = Self.f0(from: frequencies, sampleCount: samples.count, engine: engine)
         } else {
-            f0 = Worldline.estimateF0(samples)
+            f0 = engine.estimateF0(samples)
         }
         let voiced = f0.filter { $0 > Worldline.f0Floor }
         averageF0 = voiced.isEmpty ? 0 : voiced.reduce(0, +) / Double(voiced.count)
@@ -97,9 +146,9 @@ struct SourceSample {
     private static let maximumF0 = 5000.0
 
     /// Averages the voiced values that fall on each frame.
-    private static func f0(from file: FrequencyFile, sampleCount: Int) -> [Double] {
-        let ratio = Double(Worldline.hopSize) / Double(file.hopSize)
-        return Worldline.silentF0(sampleCount: sampleCount).indices.map { i in
+    private static func f0(from file: FrequencyFile, sampleCount: Int, engine: Worldline) -> [Double] {
+        let ratio = Double(engine.hopSize) / Double(file.hopSize)
+        return engine.silentF0(sampleCount: sampleCount).indices.map { i in
             let last = file.f0.count - 1
             let from = min(last, Int((Double(i) * ratio).rounded(.down)))
             let to = min(last, Int((Double(i + 1) * ratio).rounded(.up)))
@@ -116,6 +165,8 @@ struct AnalyzedSegment {
     let features: Worldline.Features
     /// What to multiply the pitch of each of those frames by.
     let modulation: [Double]
+    /// How much slower than the sample each of them goes.
+    let stretch: [Double]
     /// See `Worldline.Voice`.
     let gender: Double
     let breathiness: Double
@@ -128,7 +179,7 @@ struct AnalyzedSegment {
     let end: Int
 
     init(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws {
-        let frameMs = Worldline.frameMs
+        let frameMs = source.engine.frameMs
         let skipped = Int((segment.skip / frameMs).roundedToEven)
         start = max(0, Int((segment.position / frameMs).roundedToEven))
         fadeInEnd = max(start + 1, Int(((segment.position + segment.fadeIn) / frameMs).roundedToEven))
@@ -137,15 +188,16 @@ struct AnalyzedSegment {
         // Only the frames that will sound.
         let used = max(0, skipped)..<max(0, skipped, skipped + end - start)
         skip = min(0, skipped)
-        (features, modulation) = try Self.stretch(segment, frames: used, source: source, cache: cache)
+        (features, modulation, stretch) = try Self.stretch(segment, frames: used, source: source, cache: cache)
         gender = 0.5 + Double(segment.gender) * 0.005
         breathiness = Double(segment.breath) * 0.01
     }
 
     private static func stretch(_ segment: Phrase.Segment, frames: Range<Int>, source: SourceSample,
-                                cache: AnalysisCache) throws -> (Worldline.Features, modulation: [Double]) {
-        let frameMs = Worldline.frameMs
-        let hop = Worldline.hopSize
+                                cache: AnalysisCache) throws -> (Worldline.Features, modulation: [Double], stretch: [Double]) {
+        let engine = source.engine
+        let frameMs = engine.frameMs
+        let hop = engine.hopSize
         let totalMs = Double(source.samples.count) / Double(Worldline.sampleRate) * 1000
         let endMs = segment.cutoff < 0 ? segment.offset - segment.cutoff : totalMs - segment.cutoff
         let firstFrame = max(0, Int(segment.offset / frameMs))
@@ -157,12 +209,14 @@ struct AnalyzedSegment {
         let from = max(0, firstFrame - 2)
         let to = min(source.f0.count, endFrame + 2)
         let f0 = Array(source.f0[from..<to])
-        var samples = [Float](repeating: 0, count: (to - from) * hop)
         let available = from * hop..<max(from * hop, min(source.samples.count, to * hop))
-        samples.replaceSubrange(0..<available.count, with: source.samples[available])
+        func cut(_ whole: [Float]) -> [Float] {
+            Array(whole[available]) + repeatElement(0, count: (to - from) * hop - available.count)
+        }
+        let samples = cut(source.samples)
         let gain = Float(segment.volume) * 0.01 * levelingGain(samples, f0: f0, filePeak: source.peak, amount: segment.normalize)
         let analyzed = cache.analysis(for: .init(file: segment.file, from: from, to: to, gain: gain)) {
-            Worldline.analyze(samples.map { $0 * gain }, f0: f0)
+            engine.analyze(samples.map { $0 * gain }, harmonics: source.harmonics.map { cut($0).map { $0 * gain } }, f0: f0)
         }
 
         // The consonant keeps its speed, set by the velocity. The rest is slowed down to fill the length, never sped up.
@@ -176,13 +230,14 @@ struct AnalyzedSegment {
         let bins = Worldline.bins
         let frames = frames.clamped(to: 0..<totalCount)
         let count = frames.count
-        var result = Worldline.Features(f0: .init(repeating: 0, count: count), spectrum: .init(repeating: 0, count: count * bins),
-                                        aperiodicity: .init(repeating: 0, count: count * bins))
+        var result = Worldline.Features(f0: .init(repeating: 0, count: count), hasHarmonics: engine.usesHarmonics)
         let deviation = f0.map { Self.modulation(of: $0, average: source.averageF0, amount: segment.modulation) }
         var modulation = [Double](repeating: 1, count: count)
+        var stretch = modulation
         for i in 0..<count {
             let ms = Double(frames.lowerBound + i) * frameMs
             let sourceMs = ms < consonantMs ? ms * consonantSpeed : segment.consonant + (ms - consonantMs) * vowelSpeed
+            stretch[i] = 1 / (ms < consonantMs ? consonantSpeed : vowelSpeed)
             let position = ((sourceMs + offsetInFrame) / frameMs + Double(firstFrame - from)).clamped(to: 0...Double(f0.count - 1))
             let index = Int(position)
             let next = min(index + 1, f0.count - 1)
@@ -195,8 +250,14 @@ struct AnalyzedSegment {
                 result.aperiodicity[i * bins + k] = Double(analyzed.aperiodicity[index * bins + k]) * (1 - t)
                     + Double(analyzed.aperiodicity[next * bins + k]) * t
             }
+            if engine.usesHarmonics {
+                for k in 0..<bins {
+                    result.harmonicSpectrum[i * bins + k] = Double(analyzed.harmonicSpectrum[index * bins + k]) * (1 - t)
+                        + Double(analyzed.harmonicSpectrum[next * bins + k]) * t
+                }
+            }
         }
-        return (result, modulation)
+        return (result, modulation, stretch)
     }
 
     /// How far the sample's own pitch is from its average there. Values far off are mistakes of the pitch detection.
@@ -218,11 +279,12 @@ struct AnalyzedSegment {
 
 extension Worldline {
     /// Cross-fades the segments and puts the phrase's pitch on them.
-    static func blend(_ segments: [AnalyzedSegment], f0 curve: [Double]) -> (Features, voice: Voice) {
+    func blend(_ segments: [AnalyzedSegment], f0 curve: [Double]) -> (Features, voice: Voice) {
+        let bins = Self.bins
         let count = (segments.map(\.end).max() ?? -1) + 1
-        var result = Features(f0: .init(repeating: 0, count: count), spectrum: .init(repeating: 1e-12, count: count * bins),
-                              aperiodicity: .init(repeating: 1, count: count * bins))
-        var voice = Voice(gender: .init(repeating: 0.5, count: count), breathiness: .init(repeating: 0.5, count: count))
+        var result = Features(f0: .init(repeating: 0, count: count), spectrum: 1e-12, aperiodicity: 1, hasHarmonics: usesHarmonics)
+        var voice = Voice(gender: .init(repeating: 0.5, count: count), breathiness: .init(repeating: 0.5, count: count),
+                          stretch: .init(repeating: 1, count: count))
         var modulation = [Double](repeating: 1, count: count)
         var isUsed = [Bool](repeating: false, count: count)
         for segment in segments {
@@ -246,22 +308,32 @@ extension Worldline {
                 let (old, new) = isUsed[frame] ? (1 - weight, weight) : (0, 1)
                 voice.gender[frame] = voice.gender[frame] * old + segment.gender * new
                 voice.breathiness[frame] = voice.breathiness[frame] * old + segment.breathiness * new
+                voice.stretch[frame] = voice.stretch[frame] * old + segment.stretch[source] * new
                 modulation[frame] = modulation[frame] * old + segment.modulation[source] * new
                 for k in 0..<bins {
                     result.spectrum[frame * bins + k] += features.spectrum[source * bins + k] * weight
                     result.aperiodicity[frame * bins + k] = result.aperiodicity[frame * bins + k] * old + features.aperiodicity[source * bins + k] * new
+                }
+                if usesHarmonics {
+                    for k in 0..<bins {
+                        result.harmonicSpectrum[frame * bins + k] += features.harmonicSpectrum[source * bins + k] * weight
+                    }
                 }
                 isUsed[frame] = true
             }
         }
         if count >= 2 {
             result.f0[count - 1] = result.f0[count - 2]
+            voice.stretch[count - 1] = voice.stretch[count - 2]
             for k in 0..<bins {
                 result.spectrum[(count - 1) * bins + k] = result.spectrum[(count - 2) * bins + k]
                 result.aperiodicity[(count - 1) * bins + k] = result.aperiodicity[(count - 2) * bins + k]
+                if usesHarmonics {
+                    result.harmonicSpectrum[(count - 1) * bins + k] = result.harmonicSpectrum[(count - 2) * bins + k]
+                }
             }
         }
-        for frame in 0..<count where result.f0[frame] > f0Floor {
+        for frame in 0..<count where result.f0[frame] > Self.f0Floor {
             result.f0[frame] = (frame < curve.count ? curve[frame] : curve.last ?? 0) * modulation[frame]
         }
         return (result, voice)

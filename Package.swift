@@ -18,7 +18,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
         // The synthesis engine of OpenUtau.
-        .package(url: "https://github.com/astj/worldline-kit", revision: "79a8d18ba7974531333b07b8442d55bd841f1b82"),
+        .package(url: "https://github.com/astj/worldline-kit", revision: "e6fd8b5073da0efa430d81d2dc4e6ec4f0559a00"),
     ],
     targets: [
         // What runs on the audio thread.
@@ -38,10 +38,13 @@ let package = Package(
         ),
         .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
         .target(name: "AutauPlugin", dependencies: ["AutauEditor", "CAppleAudio", "CAudioUnit"]),
-        .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauTestKit"]),
+        // The network of WORLDLINE-R1.1. Not part of the Audio Unit, and ONNX Runtime itself is not included.
+        .target(name: "COnnxRuntime", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
+        .target(name: "AutauOnnx", dependencies: ["AutauCore", "COnnxRuntime"]),
+        .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauOnnx", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.
         .target(name: "AutauTestKit", dependencies: ["AutauCore"]),
-        .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),
+        .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauOnnx", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),
         // Stands in for a host.
         .target(name: "CAudioUnitHost", dependencies: ["CAppleAudio"]),
         .testTarget(name: "AutauPluginTests", dependencies: ["AutauEditor", "AutauPlugin", "AutauTestKit", "CAudioUnit", "CAudioUnitHost"]),

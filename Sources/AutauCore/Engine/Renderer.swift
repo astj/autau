@@ -13,20 +13,29 @@ public final class Renderer: Sendable {
 
     public let voicebank: Voicebank
     public let phonemizer: any Phonemizer
-    private let sources = SourceCache()
+    private let engine: Worldline
+    private let sources: SourceCache
     private let analyses = AnalysisCache(limit: 128 << 20)
 
-    public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer()) {
+    /// - Parameter separator: makes it WORLDLINE-R1.1 instead of WORLDLINE-R.
+    public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), separator: HarmonicSeparator? = nil) {
         self.voicebank = voicebank
         self.phonemizer = phonemizer
+        engine = separator == nil ? .r : .r11
+        sources = SourceCache(separator: separator)
     }
 
     public func phrases(of score: Score) -> (phrases: [Phrase], problems: [RenderProblem]) {
-        Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer)
+        Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer, engine: engine)
     }
 
     /// Fails when a sample cannot be read or its oto entry leaves nothing of it.
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
+        try render(phrase, seed: phrase.seed)
+    }
+
+    /// - Parameter seed: of the noise that WORLDLINE-R1.1 makes.
+    func render(_ phrase: Phrase, seed: UInt64) throws -> RenderedPhrase {
         let segments = try phrase.segments.map { segment in
             do {
                 return try AnalyzedSegment(segment, source: sources.sample(at: segment.file), cache: analyses)
@@ -34,8 +43,8 @@ public final class Renderer: Sendable {
                 throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
             }
         }
-        let (features, voice) = Worldline.blend(segments, f0: phrase.f0)
-        let samples = Worldline.synthesize(features, voice: voice)
+        let (features, voice) = engine.blend(segments, f0: phrase.f0)
+        let samples = engine.synthesize(features, voice: voice, seed: seed)
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
     }
 
@@ -69,19 +78,31 @@ public struct RenderError: Error, CustomStringConvertible {
     public var description: String { "\(alias) (\(file.lastPathComponent)): \(underlying)" }
 }
 
-/// Decoded samples and their pitch, which takes longer to find than the rest of a segment.
+/// Decoded samples with their pitch and harmonic part, which take longer to find than the rest of a segment.
 private final class SourceCache: @unchecked Sendable {
-    private let lock = NSLock()
+    private let separator: HarmonicSeparator?
+    private let condition = NSCondition()
     private var samples: [URL: SourceSample] = [:]
+    private var loading: Set<URL> = []
 
+    init(separator: HarmonicSeparator?) { self.separator = separator }
+
+    /// Threads that want the same file wait for the first of them to load it.
     func sample(at file: URL) throws -> SourceSample {
-        if let sample = lock.withLock({ samples[file] }) {
+        condition.lock()
+        defer { condition.unlock() }
+        while loading.contains(file) { condition.wait() }
+        if let sample = samples[file] {
             return sample
         }
-        // Two threads may both load a file the first time; the results are the same.
-        let sample = try SourceSample(contentsOf: file)
-        lock.withLock { samples[file] = sample }
-        return sample
+        loading.insert(file)
+        condition.unlock()
+        let result = Result { try SourceSample(contentsOf: file, separator: separator) }
+        condition.lock()
+        loading.remove(file)
+        condition.broadcast()
+        samples[file] = try? result.get()
+        return try result.get()
     }
 }
 

@@ -15,13 +15,15 @@ final class AnalysisCache: @unchecked Sendable {
     final class Analysis: Sendable {
         let spectrum: [Float]
         let aperiodicity: [Float]
+        let harmonicSpectrum: [Float]
 
         init(_ features: Worldline.Features) {
             spectrum = features.spectrum.map { Float($0) }
             aperiodicity = features.aperiodicity.map { Float($0) }
+            harmonicSpectrum = features.harmonicSpectrum.map { Float($0) }
         }
 
-        var bytes: Int { (spectrum.count + aperiodicity.count) * MemoryLayout<Float>.size }
+        var bytes: Int { (spectrum.count + aperiodicity.count + harmonicSpectrum.count) * MemoryLayout<Float>.size }
     }
 
     private let limit: Int
@@ -30,7 +32,7 @@ final class AnalysisCache: @unchecked Sendable {
     private var bytes = 0
     private var useCount = 0
 
-    /// - Parameter limit: bytes to keep; 1 MB is a little over a second of audio.
+    /// - Parameter limit: bytes to keep; 1 MB is a little over a second of audio, with WORLDLINE-R.
     init(limit: Int) { self.limit = limit }
 
     /// Several threads may work on the same one at the same time; the results are equal.

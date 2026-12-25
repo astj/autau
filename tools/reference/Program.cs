@@ -14,8 +14,8 @@ using OpenUtau.Core.Render;
 using OpenUtau.Core.Util;
 using OpenUtau.Core.WorkGraph;
 
-if (args.Length != 4) {
-    Console.Error.WriteLine("usage: reference <voicebank dir> <ust file> <output dir> japanese|aliases");
+if (args.Length != 5) {
+    Console.Error.WriteLine("usage: reference <voicebank dir> <ust file> <output dir> japanese|aliases 10|11");
     return 2;
 }
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -64,7 +64,7 @@ var response = worker.RunAsync(() => PhonemizeWorkUnit.Shared.RunAsync(request).
 var state = new PartPhonemeState();
 Private("ApplyResponseToState", doc, trackDoc, partDoc, state, response);
 var phonemes = DocValidationPipeline.ValidatePhonemes(doc, trackDoc, partDoc, layout, singer, state.RawPhonemes);
-var renderer = new WorldlineRenderer(10);
+var renderer = new WorldlineRenderer(int.Parse(args[4]));
 var source = PhraseSource.FromDoc(doc, trackDoc, partDoc, layout, phonemes, 0, singer, renderer);
 
 var phrases = source?.BuildPhrases() ?? Array.Empty<RenderPhrase>();
@@ -94,6 +94,8 @@ for (int i = 0; i < phrases.Length; ++i) {
         phrase.position, phrase.duration, phrase.leading,
         phrase.positionMs, phrase.durationMs, phrase.leadingMs,
         phrase.pitches,
+        // What WORLDLINE-R1.1 starts its noise from. JSON has no numbers this large.
+        seed = phrase.hash.ToString(),
         // RMS of every 10 ms, small enough to keep where the samples are not.
         levels = rendered.samples.Chunk(441).Select(c => Math.Round(Math.Sqrt(c.Average(v => (double)v * v)), 5)),
         phones = phrase.phones.Select((p, k) => new {

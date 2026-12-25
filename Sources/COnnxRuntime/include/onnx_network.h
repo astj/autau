@@ -1,0 +1,34 @@
+// Runs a network with one input and one output of the same size, with ONNX Runtime. The runtime itself is not linked:
+// whoever uses this says where it is.
+#ifndef AUTAU_ONNX_NETWORK_H
+#define AUTAU_ONNX_NETWORK_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct aon_network aon_network;
+
+/// `OrtGetApiBase` of the runtime.
+typedef const void *(*aon_get_api_base)(void);
+
+/// Loads the library of the runtime, which stays until the process ends. NULL when that fails; `message` then says why.
+aon_get_api_base aon_load_runtime(const char *library_path, char *message, size_t message_size);
+
+/// NULL when it cannot be loaded.
+aon_network *aon_create(aon_get_api_base get_api_base, const char *model_path, int threads, char *message, size_t message_size);
+void aon_destroy(aon_network *network);
+
+/// Both arrays have the size that `shape` has. False when it fails.
+bool aon_run(aon_network *network, const float *input, const int64_t *shape, size_t dimensions, float *output,
+             char *message, size_t message_size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
