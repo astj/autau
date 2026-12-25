@@ -64,9 +64,10 @@ struct ReferenceTests {
     static let songs = SampleSongs.all.map(\.name) + (referenceRoot == nil ? [] : SampleSongs.random.map(\.name))
 
     /// With the voicebank and phonemizer the song is for.
-    func renderer(for name: String) -> Renderer {
+    func renderer(for name: String, engine: Renderer.Engine = .worldlineR) -> Renderer {
         let song = (SampleSongs.all + SampleSongs.random).first { $0.name == name }!
-        return Renderer(voicebank: TestData.voicebanks[song.voicebank]!, phonemizer: song.isJapanese ? JapanesePhonemizer() : LyricPhonemizer())
+        return Renderer(voicebank: TestData.voicebanks[song.voicebank]!,
+                        phonemizer: song.isJapanese ? JapanesePhonemizer() : LyricPhonemizer(), engine: engine)
     }
 
     func load(_ song: String) throws -> (Score, ReferenceDump) {
@@ -167,20 +168,63 @@ struct ReferenceTests {
         for (phrase, other) in zip(renderer.phrases(of: score).phrases, dump.phrases) {
             let rendered = try renderer.render(phrase)
             #expect(rendered.start == other.offset)
-            let levels = stride(from: 0, to: rendered.samples.count, by: 441).map { start in
-                let chunk = rendered.samples[start..<min(start + 441, rendered.samples.count)]
+            try compare(rendered.samples, levels: other.levels, path: "ref/\(song)/\(other.samples)")
+        }
+    }
+
+    @Test(arguments: songs, [Renderer.Wavtool.simple, .convergence])
+    func classicMatches(_ song: String, _ wavtool: Renderer.Wavtool) throws {
+        let method = wavtool == .simple ? "classic" : "convergence"
+        let (score, dump) = try load(song)
+        let renderer = renderer(for: song, engine: .classic(wavtool: wavtool))
+        let phrases = renderer.phrases(of: score).phrases
+        try #require(phrases.count == dump.phrases.count)
+        var levels: [[Double]]?
+        if referenceRoot == nil {
+            let url = try #require(Bundle.module.url(forResource: "classic", withExtension: "json", subdirectory: "Reference"))
+            let bundled = try JSONDecoder().decode([String: [String: [[Double]]]].self, from: Data(contentsOf: url))
+            levels = bundled[method]?[song]
+            try #require(levels?.count == phrases.count)
+        }
+        for (i, phrase) in phrases.enumerated() {
+            let rendered = try renderer.render(phrase)
+            #expect(rendered.start == dump.phrases[i].offset)
+            let file = method + String(format: "%03d.f32", i)
+            try compare(rendered.samples, levels: levels?[i], path: "ref/\(song)/\(file)")
+        }
+    }
+
+    private func compare(_ samples: [Float], levels: [Double]?, path: String) throws {
+        if let levels {
+            let actual = stride(from: 0, to: samples.count, by: 441).map { start in
+                let chunk = samples[start..<min(start + 441, samples.count)]
                 return (chunk.reduce(0) { $0 + Double($1) * Double($1) } / Double(chunk.count)).squareRoot()
             }
-            #expect(levels.count == other.levels.count)
-            #expect(worst(levels, other.levels) < 1e-3)
-
-            guard let referenceRoot else { continue }
-            let file = referenceRoot.appendingPathComponent("ref/\(song)/\(other.samples)")
-            let expected = try Data(contentsOf: file).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-            #expect(rendered.samples.count == expected.count)
-            // In steps of 16 bits. Unvoiced sounds move by up to 5 when the input changes by no more than rounding.
-            #expect(zip(rendered.samples, expected).allSatisfy { abs($0 - $1) < 8.0 / 32768 })
+            #expect(actual.count == levels.count)
+            #expect(worst(actual, levels) < 1e-3)
         }
+        guard let referenceRoot else { return }
+        let file = referenceRoot.appendingPathComponent(path)
+        let expected = try Data(contentsOf: file).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        #expect(samples.count == expected.count)
+        // In steps of 16 bits. Unvoiced sounds move by up to 5 when the input changes by no more than rounding.
+        #expect(zip(samples, expected).allSatisfy { abs($0 - $1) < 8.0 / 32768 }, "\(path)")
+    }
+
+    @Test func switchingRendererReplacesCachedAudio() throws {
+        let (score, _) = try load("expressive")
+        let session = RenderSession(renderer: renderer(for: "expressive"))
+        session.setScore(score)
+        try #require(session.waitUntilFinished(timeout: 60))
+        let original = session.mixdown().audio.samples
+        let classic = renderer(for: "expressive", engine: .classic)
+        session.setRenderer(classic)
+        try #require(session.waitUntilFinished(timeout: 60))
+        let mix = session.mixdown()
+        #expect(mix.errors.isEmpty)
+        #expect(!equal(original, mix.audio.samples))
+        let expected = try classic.render(score).audio
+        #expect(equal(mix.audio.samples, expected))
     }
 
     private func equal<T: Equatable>(_ a: [T], _ b: [T]) -> Bool { a == b }

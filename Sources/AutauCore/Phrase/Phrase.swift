@@ -33,6 +33,7 @@ public struct Phrase: Hashable, Sendable {
         var breath: Int
         /// How much of the sample's own ups and downs of pitch to keep, in percent.
         var modulation: Int
+        var classic: ClassicItem?
     }
 
     /// Where the phrase's audio starts in the song, and how long it is, in milliseconds.
@@ -66,7 +67,8 @@ public struct Phrase: Hashable, Sendable {
     private static let maximumDistanceMs = 3.0 * 60 * 60 * 1000
 
     /// Splits a score into phrases. Notes that cannot be sung are left out and reported in `problems`.
-    static func build(score: Score, voicebank: Voicebank, phonemizer: any Phonemizer) -> (phrases: [Phrase], problems: [RenderProblem]) {
+    static func build(score: Score, voicebank: Voicebank, phonemizer: any Phonemizer,
+                      engine: Renderer.Engine = .worldlineR) -> (phrases: [Phrase], problems: [RenderProblem]) {
         let score = score.limited
         let timeAxis = TimeAxis(tempos: score.tempos)
         let layout = NoteLayout.build(score.notes, timeAxis: timeAxis)
@@ -83,7 +85,7 @@ public struct Phrase: Hashable, Sendable {
         for end in phonemes.indices.map({ $0 + 1 }) where end == phonemes.count || phonemes[end - 1].end != phonemes[end].position {
             let first = phonemes[start], last = phonemes[end - 1]
             if last.endMs - first.positionMs + first.preutter <= maximumLengthMs, max(abs(first.positionMs), abs(last.endMs)) <= maximumDistanceMs {
-                phrases.append(Phrase(phonemes[start..<end], score: score, layout: layout, timeAxis: timeAxis))
+                phrases.append(Phrase(phonemes[start..<end], score: score, layout: layout, timeAxis: timeAxis, engine: engine))
             } else {
                 problems.append(RenderProblem(noteIndex: first.noteIndex, kind: .tooLong))
             }
@@ -93,9 +95,9 @@ public struct Phrase: Hashable, Sendable {
     }
 
     /// Beyond the highest MIDI note.
-    private static let maximumFrequency = 13_000.0
+    static let maximumFrequency = 13_000.0
 
-    private init(_ phonemes: ArraySlice<Phoneme>, score: Score, layout: [NoteLayout], timeAxis: TimeAxis) {
+    private init(_ phonemes: ArraySlice<Phoneme>, score: Score, layout: [NoteLayout], timeAxis: TimeAxis, engine: Renderer.Engine) {
         let first = phonemes.first!
         let last = phonemes.last!
         let start = first.positionMs - first.preutter
@@ -118,6 +120,13 @@ public struct Phrase: Hashable, Sendable {
         let pitchStart = first.position - leading
         let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
                                         count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis)
+        if case let .classic(wavtool) = engine {
+            for (index, phoneme) in phonemes.enumerated() {
+                segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, pitches: pitches,
+                                                      phraseStart: start, pitchStart: pitchStart, timeAxis: timeAxis,
+                                                      wavtool: wavtool)
+            }
+        }
         f0 = (0..<Int((lengthMs / Worldline.frameMs).rounded(.up))).map { frame in
             let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * Worldline.frameMs) - pitchStart
             let index = max(0, tick / PitchCurve.interval)

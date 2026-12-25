@@ -91,6 +91,14 @@ Logic Pro
 
 合成方式は **WORLDLINE-R（1.0）** から始める。R1.1 と R2 は音質面の後継だが、ONNX モデルが必要になる。
 
+### Classic の呼び出し方
+
+`Renderer(voicebank: bank, phonemizer: phonemizer, engine: .classic)` で OpenUtau の内蔵 `worldline` と `simple` を使う。位相補正を使う場合は `engine: .classic(wavtool: .convergence)` を指定する。`.classic` は `.classic(wavtool: .simple)` と同じ。従来の初期化は WORLDLINE-R（`.worldlineR`）。方式を変えるときは新しい Renderer を `RenderSession.setRenderer` に渡す。直接フレーズを扱う場合は、その Renderer の `phrases(of:)` で作り直す。譜面と保存形式は共通。画面での選択や選択の保存はアプリ側で行う。
+
+- 音源の読み込み、音素化、タイミング、譜面のピッチ曲線、WORLD の分析と伸縮は共通。Classic では音素ごとに 5 tick 間隔のピッチを補間し、合成した波形に音量と P の補正をかける。
+- OpenUtau の `Worldline.Resample` に合わせて g を使う。B とモジュレーションはこの resampler では使わない。Mt・Mb・Mv や連続カーブは現状の譜面にないため既定値を使う。
+- `SharpWavtool(false)` に合わせ、16 bit PCM への変換をメモリ上で行ってから、5 点のエンベロープを適用して重ねる。`convergence`（`SharpWavtool(true)`）では、エンベロープをかける前にフェード部分の基本周波数付近の位相を調べ、隣り合う音素が揃うように配置をずらす。周期を確認できない部分では補正を見送る。外部プロセスや中間ファイルは不要。
+
 ## 4. これまでに確かめたこと（確認済み）
 
 「この環境」は、4 コアの Linux のクラウド環境を指す。
@@ -127,6 +135,10 @@ M1 の時点で反映していないもの（最初の 2 つは OpenUtau の WOR
 - wav 以外の音声ファイル
 - 音源の voice color（`強` など）の選択。UST には指定がない
 - ピッチやダイナミクスの曲線（UST にはなく、編集画面を作るときに必要になる）
+
+### Classic の比較結果
+
+Linux、Swift 6.4.4、OpenUtau `edd6c4a`。AutauTestKit の人工音源で、固定の 6 曲と乱数から作る 23 曲（計 137 フレーズ）を比較した。worldline + simple、worldline + convergence のどちらも、各フレーズのサンプル数が対応する本家の出力と一致し、各サンプルの振幅差は最大 0.000061 未満だった。実音源での聴感と Apple 実機での Classic の動作は未確認。
 
 ### M2 の結果
 

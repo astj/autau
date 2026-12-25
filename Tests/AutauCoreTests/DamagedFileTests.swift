@@ -48,7 +48,8 @@ struct DamagedFileTests {
         return data
     }()
 
-    private func problems(oto: String = oto, ust: String = ust, wav: Data = wav, frq: Data? = nil) throws -> [RenderProblem] {
+    private func problems(oto: String = oto, ust: String = ust, wav: Data = wav, frq: Data? = nil,
+                          engine: Renderer.Engine = .worldlineR) throws -> [RenderProblem] {
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data(oto.utf8).write(to: directory.appendingPathComponent("oto.ini"))
@@ -56,13 +57,19 @@ struct DamagedFileTests {
         try frq?.write(to: directory.appendingPathComponent("a_wav.frq"))
         let score = try UST.parse(Data(ust.utf8))
         _ = try JSONEncoder().encode(score)
-        let renderer = Renderer(voicebank: try Voicebank(directory: directory))
+        let renderer = Renderer(voicebank: try Voicebank(directory: directory), engine: engine)
         let (phrases, problems) = renderer.phrases(of: score)
         for phrase in phrases {
             let rendered = try renderer.render(phrase)
             #expect(rendered.samples.allSatisfy { $0.isFinite })
         }
         return problems
+    }
+
+    @Test func classicCutoffPastEnd() throws {
+        #expect(throws: RenderError.self) {
+            try problems(oto: "a.wav=a,10,50,-310,40,20", engine: .classic)
+        }
     }
 
     @Test func undamaged() throws {

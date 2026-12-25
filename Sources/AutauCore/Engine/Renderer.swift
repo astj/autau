@@ -9,6 +9,20 @@ public struct RenderedPhrase: Sendable {
 
 /// Renders phrases with one voicebank. Safe to use from several threads.
 public final class Renderer: Sendable {
+    public enum Wavtool: Sendable {
+        case simple
+        case convergence
+    }
+
+    public enum Engine: Sendable, Equatable {
+        case worldlineR
+        /// OpenUtau Classic with the built-in worldline resampler.
+        case classic(wavtool: Wavtool)
+
+        public static var classic: Self { .classic(wavtool: .simple) }
+    }
+
+    public let engine: Engine
     public static let sampleRate = Worldline.sampleRate
 
     public let voicebank: Voicebank
@@ -16,27 +30,53 @@ public final class Renderer: Sendable {
     private let sources = SourceCache()
     private let analyses = AnalysisCache(limit: 128 << 20)
 
-    public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer()) {
+    public convenience init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer()) {
+        self.init(voicebank: voicebank, phonemizer: phonemizer, engine: .worldlineR)
+    }
+
+    public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), engine: Engine) {
+        self.engine = engine
         self.voicebank = voicebank
         self.phonemizer = phonemizer
     }
 
     public func phrases(of score: Score) -> (phrases: [Phrase], problems: [RenderProblem]) {
-        Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer)
+        Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer, engine: engine)
     }
 
-    /// Fails when a sample cannot be read or its oto entry leaves nothing of it.
+    /// Use a phrase built by this engine. Errors identify the sample that could not be rendered.
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
-        let segments = try phrase.segments.map { segment in
-            do {
-                return try AnalyzedSegment(segment, source: sources.sample(at: segment.file), cache: analyses)
-            } catch {
-                throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
+        let samples: [Float]
+        switch engine {
+        case .worldlineR:
+            let segments = try phrase.segments.map { segment in
+                try withSource(segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
             }
+            let (features, voice) = Worldline.blend(segments, f0: phrase.f0)
+            samples = Worldline.synthesize(features, voice: voice)
+        case .classic:
+            var output: [Float] = []
+            var alignment = PhaseAlignment()
+            for segment in phrase.segments {
+                try withSource(segment) { source in
+                    guard let item = segment.classic, item.engine == engine else { throw Failure.incompatiblePhrase }
+                    let audio = try item.resample(segment, source: source, cache: analyses)
+                    item.mix(audio, alignment: &alignment, into: &output)
+                }
+            }
+            samples = output
         }
-        let (features, voice) = Worldline.blend(segments, f0: phrase.f0)
-        let samples = Worldline.synthesize(features, voice: voice)
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
+    }
+
+    private enum Failure: Error { case incompatiblePhrase }
+
+    private func withSource<T>(_ segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {
+        do {
+            return try body(sources.sample(at: segment.file))
+        } catch {
+            throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
+        }
     }
 
     /// Renders a whole song, using all cores. Audio from before the start of the song is cut off.
