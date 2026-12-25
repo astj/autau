@@ -3,12 +3,17 @@ import PackageDescription
 
 let package = Package(
     name: "autau",
-    platforms: [.macOS(.v13)],
+    // The editor also runs on an iPad, for working on it; see app/.
+    platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "AutauCore", targets: ["AutauCore"]),
         // The executable of the component; tools/build-component.sh puts the bundle around it.
         .library(name: "AutauPlugin", type: .dynamic, targets: ["AutauPlugin"]),
         .executable(name: "autau-cli", targets: ["autau-cli"]),
+        // For the package in app/.
+        .library(name: "AutauEditor", targets: ["AutauEditor"]),
+        .library(name: "AutauTestKit", targets: ["AutauTestKit"]),
+        .library(name: "CRenderKernel", targets: ["CRenderKernel"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
@@ -19,6 +24,9 @@ let package = Package(
         // What runs on the audio thread.
         .target(name: "CRenderKernel"),
         .target(name: "AutauCore", dependencies: ["CRenderKernel", .product(name: "CWorldline", package: "worldline-kit"), "Yams"]),
+        // The song being edited, and the window. Builds without a Mac too, except for the views.
+        .target(name: "AutauEditor", dependencies: ["AutauCore", "CRenderKernel"]),
+        .testTarget(name: "AutauEditorTests", dependencies: ["AutauCore", "AutauEditor"]),
         // The Audio Unit. Builds without a Mac too, except for the view.
         .target(
             name: "CAppleAudio",
@@ -29,13 +37,13 @@ let package = Package(
             ]
         ),
         .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
-        .target(name: "AutauPlugin", dependencies: ["AutauCore", "CAppleAudio", "CAudioUnit"]),
+        .target(name: "AutauPlugin", dependencies: ["AutauEditor", "CAppleAudio", "CAudioUnit"]),
         .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.
         .target(name: "AutauTestKit", dependencies: ["AutauCore"]),
         .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),
         // Stands in for a host.
         .target(name: "CAudioUnitHost", dependencies: ["CAppleAudio"]),
-        .testTarget(name: "AutauPluginTests", dependencies: ["AutauPlugin", "AutauTestKit", "CAudioUnit", "CAudioUnitHost"]),
+        .testTarget(name: "AutauPluginTests", dependencies: ["AutauEditor", "AutauPlugin", "AutauTestKit", "CAudioUnit", "CAudioUnitHost"]),
     ]
 )

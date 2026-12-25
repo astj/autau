@@ -1,0 +1,292 @@
+#if canImport(SwiftUI)
+import AutauCore
+import SwiftUI
+
+/// Notes on a grid of time and tone, under a ruler and beside a keyboard.
+///
+/// An empty scroll view gives the scrolling of the platform; canvases that stay in place draw what is in sight.
+struct PianoRollView: View {
+    @ObservedObject var model: EditorModel
+    @Binding var layout: PianoRollLayout
+
+    private static let keyboardWidth: CGFloat = 48
+    private static let rulerHeight: CGFloat = 38
+    private nonisolated static let space = "pianoRoll"
+
+    @Environment(\.colorScheme) private var colorScheme
+    /// The corner of the grid that is at the top left.
+    @State private var offset = CGPoint.zero
+    /// Where to scroll to next.
+    @State private var target = CGPoint.zero
+    @State private var scrollCount = 0
+    /// The width of a quarter when a pinch began.
+    @State private var pinchStart: CGFloat?
+    /// The song that was scrolled to when it was opened.
+    @State private var shownSong: String?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let grid = CGSize(width: max(0, geometry.size.width - Self.keyboardWidth), height: max(0, geometry.size.height - Self.rulerHeight))
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in draw(in: context, grid: grid) }
+                TimelineView(.animation(minimumInterval: model.status.isPlaying ? nil : 0.1, paused: !model.status.isPlaying && model.player != nil)) { _ in
+                    playhead(at: model.playhead, grid: grid)
+                }
+                scrollView
+                ruler.frame(height: Self.rulerHeight)
+            }
+            .onAppear { showSong(grid: grid) }
+            .onChange(of: model.document.score.name) { _ in showSong(grid: grid) }
+            .onChange(of: model.openedSongs) { _ in
+                shownSong = nil
+                showSong(grid: grid)
+            }
+            .onChange(of: layout.pointsPerQuarter) { [layout] new in
+                // Keeps the playhead where it is, or the middle when that is out of sight.
+                let playhead = layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: model.playhead * 1000))) - offset.x
+                let anchor = (0...grid.width).contains(playhead) ? playhead : grid.width / 2
+                let tick = layout.tick(atX: offset.x + anchor)
+                var changed = layout
+                changed.pointsPerQuarter = new
+                scroll(to: CGPoint(x: changed.x(ofTick: tick) - anchor, y: offset.y))
+            }
+            .task(id: model.status.isPlaying) {
+                while model.status.isPlaying, !Task.isCancelled {
+                    follow(grid: grid)
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+        }
+        .clipped()
+    }
+
+    // MARK: Scrolling
+
+    private var scrollView: some View {
+        ScrollViewReader { proxy in
+            ScrollView([.horizontal, .vertical]) {
+                Color.clear
+                    .frame(width: Self.keyboardWidth + layout.width(of: model.document.score), height: Self.rulerHeight + layout.height)
+                    .contentShape(Rectangle())
+                    .overlay(alignment: .topLeading) {
+                        Color.clear.frame(width: 1, height: 1).id("target")
+                            .padding(.leading, target.x).padding(.top, target.y)
+                    }
+                    .onGeometryChange(for: CGPoint.self) { geometry in
+                        geometry.frame(in: .named(Self.space)).origin
+                    } action: { origin in
+                        offset = CGPoint(x: -origin.x, y: -origin.y)
+                    }
+            }
+            .coordinateSpace(name: Self.space)
+            .onChange(of: scrollCount) { _ in
+                // Once the target has moved.
+                DispatchQueue.main.async { proxy.scrollTo("target", anchor: .topLeading) }
+            }
+        }
+        .simultaneousGesture(MagnificationGesture()
+            .onChanged { scale in
+                let start = pinchStart ?? layout.pointsPerQuarter
+                pinchStart = start
+                layout.pointsPerQuarter = start * scale
+            }
+            .onEnded { _ in pinchStart = nil })
+    }
+
+    private func scroll(to point: CGPoint) {
+        target = CGPoint(x: max(0, point.x), y: max(0, point.y))
+        scrollCount += 1
+    }
+
+    private func showSong(grid: CGSize) {
+        guard grid.height > 0, shownSong != model.document.score.name else { return }
+        shownSong = model.document.score.name
+        scroll(to: layout.start(of: model.document.score, visibleHeight: grid.height))
+    }
+
+    /// Turns the page when the playhead leaves it.
+    private func follow(grid: CGSize) {
+        let x = x(ofSeconds: model.playhead)
+        if x < offset.x || x > offset.x + grid.width * 0.95 {
+            scroll(to: CGPoint(x: x - grid.width * 0.05, y: offset.y))
+        }
+    }
+
+    private func x(ofSeconds seconds: Double) -> CGFloat {
+        layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: seconds * 1000)))
+    }
+
+    // MARK: Drawing
+
+    private func draw(in context: GraphicsContext, grid: CGSize) {
+        let colors = PianoRollColors(isDark: colorScheme == .dark)
+        let area = CGRect(x: Self.keyboardWidth, y: Self.rulerHeight, width: grid.width, height: grid.height)
+        let visible = CGRect(origin: offset, size: grid)
+        let tones = layout.tones(from: visible.minY, to: visible.maxY)
+        let lines = layout.lines(from: visible.minX, to: visible.maxX)
+
+        var inside = context
+        inside.clip(to: Path(area))
+        inside.translateBy(x: area.minX - offset.x, y: area.minY - offset.y)
+        drawGrid(tones, lines, in: inside, visible: visible, colors: colors)
+        drawNotes(in: inside, visible: visible, colors: colors)
+        drawRuler(lines, in: context, area: area, colors: colors)
+        drawKeyboard(tones, in: context, area: area, colors: colors)
+    }
+
+    private func drawGrid(_ tones: ClosedRange<Int>, _ lines: [PianoRollLayout.Line], in context: GraphicsContext, visible: CGRect,
+                          colors: PianoRollColors) {
+        context.fill(Path(visible), with: .color(colors.whiteRow))
+        for tone in tones {
+            let row = CGRect(x: visible.minX, y: layout.y(ofTone: tone), width: visible.width, height: layout.rowHeight)
+            if tone % 12 == 0 {
+                context.fill(Path(row), with: .color(colors.cRow))
+                context.fill(Path(CGRect(x: row.minX, y: row.maxY - 0.5, width: row.width, height: 1)), with: .color(colors.barLine))
+            } else if PianoRollLayout.isBlackKey(tone) {
+                context.fill(Path(row), with: .color(colors.blackRow))
+            }
+        }
+        for line in lines {
+            let color = line.kind == .bar ? colors.barLine : line.kind == .beat ? colors.beatLine : colors.divisionLine
+            context.fill(Path(CGRect(x: layout.x(ofTick: Double(line.tick)) - 0.5, y: visible.minY, width: 1, height: visible.height)), with: .color(color))
+        }
+    }
+
+    private func drawNotes(in context: GraphicsContext, visible: CGRect, colors: PianoRollColors) {
+        let notes = model.document.score.notes.enumerated().compactMap { index, note in
+            let frame = layout.frame(of: note)
+            return frame.intersects(visible) ? (note: note, frame: frame, isProblem: model.status.problems[index] != nil) : nil
+        }
+        for (_, frame, isProblem) in notes {
+            let shape = Path(frame.insetBy(dx: 0.5, dy: 0.5))
+            context.fill(shape, with: .color(isProblem ? colors.problem : colors.note))
+            context.stroke(shape, with: .color(isProblem ? colors.problemBorder : colors.noteBorder),
+                           style: StrokeStyle(lineWidth: 1, dash: isProblem ? [4, 3] : []))
+        }
+        drawPitch(in: context, visible: visible, colors: colors)
+        for (note, frame, isProblem) in notes where frame.width >= 10 {
+            let text = context.resolve(Text(note.lyric).font(.system(size: 14)).foregroundColor(colors.lyric))
+            let size = text.measure(in: CGSize(width: 1000, height: layout.rowHeight))
+            var context = context
+            context.clip(to: Path(frame.insetBy(dx: 1, dy: 1)))
+            // Keeps the pitch line from crossing the lyric.
+            context.fill(Path(CGRect(x: frame.minX + 3, y: frame.minY, width: size.width + 2, height: frame.height)),
+                         with: .color(isProblem ? colors.problem : colors.note))
+            context.draw(text, at: CGPoint(x: frame.minX + 4, y: frame.midY), anchor: .leading)
+        }
+    }
+
+    private func drawPitch(in context: GraphicsContext, visible: CGRect, colors: PianoRollColors) {
+        let spacing = layout.x(ofTick: Double(PitchLine.interval))
+        // No more than a value per point.
+        let step = max(1, Int((1 / spacing).rounded(.up)))
+        for line in model.pitchLines {
+            let left = layout.x(ofTick: Double(line.start))
+            let last = line.tones.count - 1
+            guard left <= visible.maxX, left + CGFloat(last) * spacing >= visible.minX else { continue }
+            let from = max(0, Int((visible.minX - left) / spacing) - step) / step * step
+            let to = min(last, Int((visible.maxX - left) / spacing) + step)
+            var path = Path()
+            for index in Array(stride(from: from, to: to, by: step)) + [to] {
+                let point = CGPoint(x: left + CGFloat(index) * spacing, y: layout.y(ofPitch: line.tones[index]))
+                if index == from { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            context.stroke(path, with: .color(colors.pitch), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        }
+    }
+
+    private func drawRuler(_ lines: [PianoRollLayout.Line], in context: GraphicsContext, area: CGRect, colors: PianoRollColors) {
+        context.fill(Path(CGRect(x: 0, y: 0, width: area.maxX, height: area.minY)), with: .color(colors.ruler))
+        context.fill(Path(CGRect(x: 0, y: area.minY - 1, width: area.maxX, height: 1)), with: .color(colors.barLine))
+        var ruler = context
+        ruler.clip(to: Path(CGRect(x: area.minX, y: 0, width: area.width, height: area.minY)))
+        ruler.translateBy(x: area.minX - offset.x, y: 0)
+        for line in lines {
+            guard let number = line.barNumber else { continue }
+            let x = layout.x(ofTick: Double(line.tick))
+            ruler.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: area.minY)), with: .color(colors.barLine))
+            ruler.draw(Text("\(number)").font(.system(size: 12).monospacedDigit()).foregroundColor(.primary),
+                       at: CGPoint(x: x + 6, y: area.minY * 0.28), anchor: .leading)
+        }
+        var end = -CGFloat.infinity
+        for tempo in model.document.score.tempos {
+            let x = layout.x(ofTick: Double(tempo.position)) + 6
+            // Not where it would cover the one before.
+            guard x >= end, x <= offset.x + area.width else { continue }
+            let text = ruler.resolve(Text("♩=\(tempo.bpm, specifier: "%.2f")").font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary))
+            ruler.draw(text, at: CGPoint(x: x, y: area.minY * 0.72), anchor: .leading)
+            end = x + text.measure(in: CGSize(width: 1000, height: area.minY)).width + 6
+        }
+    }
+
+    private func drawKeyboard(_ tones: ClosedRange<Int>, in context: GraphicsContext, area: CGRect, colors: PianoRollColors) {
+        var keyboard = context
+        keyboard.clip(to: Path(CGRect(x: 0, y: area.minY, width: area.minX, height: area.height)))
+        keyboard.translateBy(x: 0, y: area.minY - offset.y)
+        let height = layout.rowHeight
+        keyboard.fill(Path(CGRect(x: 0, y: offset.y, width: area.minX, height: area.height)), with: .color(.white))
+        for tone in tones {
+            let y = layout.y(ofTone: tone)
+            if PianoRollLayout.isBlackKey(tone) {
+                // The white keys on both sides meet behind it.
+                keyboard.fill(Path(CGRect(x: 0, y: y + height / 2 - 0.5, width: area.minX, height: 1)), with: .color(colors.keyLine))
+                keyboard.fill(Path(CGRect(x: 0, y: y + 0.5, width: area.minX * 0.6, height: height - 1)), with: .color(colors.blackKey))
+            } else if tone % 12 == 0 || tone % 12 == 5 {
+                keyboard.fill(Path(CGRect(x: 0, y: y + height - 0.5, width: area.minX, height: 1)), with: .color(colors.keyLine))
+            }
+            if tone % 12 == 0 {
+                keyboard.draw(Text(PianoRollLayout.name(ofTone: tone)).font(.system(size: 11)).foregroundColor(.black),
+                              at: CGPoint(x: area.minX - 5, y: y + height / 2), anchor: .trailing)
+            }
+        }
+        context.fill(Path(CGRect(x: area.minX - 1, y: 0, width: 1, height: area.maxY)), with: .color(colors.barLine))
+    }
+
+    private func playhead(at seconds: Double, grid: CGSize) -> some View {
+        let x = x(ofSeconds: seconds) - offset.x
+        return Rectangle()
+            .fill(Color.blue)
+            .frame(width: 1.5, height: grid.height + Self.rulerHeight)
+            .offset(x: Self.keyboardWidth + x - 0.75)
+            .opacity(x >= 0 && x <= grid.width ? 1 : 0)
+    }
+
+    /// Moves the playhead, where it is not the host's.
+    @ViewBuilder
+    private var ruler: some View {
+        if model.player != nil {
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                    let tick = layout.tick(atX: value.location.x - Self.keyboardWidth + offset.x)
+                    model.moveCursor(to: model.timeAxis.milliseconds(atTick: max(0, tick)) / 1000)
+                })
+        }
+    }
+}
+
+private struct PianoRollColors {
+    let isDark: Bool
+
+    var whiteRow: Color { color(0xFFFFFF, 0x2D3039) }
+    var blackRow: Color { color(0xECECF4, 0x23262E) }
+    var cRow: Color { color(0xE0E9FF, 0x303E59) }
+    var barLine: Color { color(0x8A93A8, 0x737C92) }
+    var beatLine: Color { color(0xC3C8D4, 0x4B5160) }
+    var divisionLine: Color { color(0xDFE2EA, 0x3B404C) }
+    var ruler: Color { color(0xF3F4F7, 0x3A3F4C) }
+    var keyLine: Color { color(0x9AA1B2, 0x9AA1B2) }
+    var blackKey: Color { color(0x23262E, 0x23262E) }
+    var note: Color { color(0xB5EBAE, 0x2F6547) }
+    var noteBorder: Color { color(0x4C8A55, 0x7CC48C) }
+    var problem: Color { color(0xFFE0B0, 0x6B4A1E) }
+    var problemBorder: Color { color(0xC97A00, 0xF0A840) }
+    var lyric: Color { color(0x1C1E24, 0xFFFFFF) }
+    var pitch: Color { color(0xD0303F, 0xFF8F96) }
+
+    private func color(_ light: UInt32, _ dark: UInt32) -> Color {
+        let value = isDark ? dark : light
+        return Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
+    }
+}
+#endif

@@ -1,4 +1,5 @@
 import AutauCore
+import AutauEditor
 import AutauTestKit
 import CAudioUnit
 import CAudioUnitHost

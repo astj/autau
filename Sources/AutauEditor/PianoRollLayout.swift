@@ -1,0 +1,101 @@
+import AutauCore
+import Foundation
+
+/// Where things are in the piano roll: ticks to the right, tones upwards. Coordinates start at the first tick and the
+/// top of the highest tone, without the ruler and the keyboard.
+struct PianoRollLayout: Equatable {
+    static let tones = 0...127
+    static let pointsPerQuarterRange: ClosedRange<CGFloat> = 6...240
+    /// Songs have no time signature yet, so bars are of 4/4.
+    static let quartersPerBar = 4
+
+    var pointsPerQuarter: CGFloat = 56 {
+        didSet { pointsPerQuarter = min(max(pointsPerQuarter, Self.pointsPerQuarterRange.lowerBound), Self.pointsPerQuarterRange.upperBound) }
+    }
+    var rowHeight: CGFloat = 20
+
+    var height: CGFloat { CGFloat(Self.tones.count) * rowHeight }
+
+    /// Leaves some empty bars at the end. Ends at a length that a damaged file cannot make unusable.
+    func width(of score: Score) -> CGFloat {
+        let end = min(max(Self.end(of: score), 0), 4 * 60 * 60 * 8 * TimeAxis.ticksPerQuarter)
+        return x(ofTick: Double(end)) + CGFloat(8 * Self.quartersPerBar) * pointsPerQuarter
+    }
+
+    /// In ticks. Takes any number that a file may have.
+    static func end(of score: Score) -> Int {
+        let limits = -(1 << 31)...1 << 31
+        return score.notes.map { min(max($0.position, limits.lowerBound), limits.upperBound) + min(max($0.duration, 0), limits.upperBound) }.max() ?? 0
+    }
+
+    func x(ofTick tick: Double) -> CGFloat { CGFloat(tick) / CGFloat(TimeAxis.ticksPerQuarter) * pointsPerQuarter }
+    func tick(atX x: CGFloat) -> Double { Double(x / pointsPerQuarter) * Double(TimeAxis.ticksPerQuarter) }
+    func y(ofTone tone: Int) -> CGFloat { CGFloat(Self.tones.upperBound - tone) * rowHeight }
+
+    /// The middle of the row for a whole tone. For what a damaged file may ask for, far away but still a place.
+    func y(ofPitch pitch: Float) -> CGFloat {
+        let pitch = pitch.isFinite ? CGFloat(min(max(pitch, -1000), 1000)) : 0
+        return (CGFloat(Self.tones.upperBound) - pitch + 0.5) * rowHeight
+    }
+
+    func tone(atY y: CGFloat) -> Int {
+        let row = min(max((y / rowHeight).rounded(.down), 0), CGFloat(Self.tones.count - 1))
+        return Self.tones.upperBound - Int(row)
+    }
+
+    func frame(of note: Note) -> CGRect {
+        CGRect(x: x(ofTick: Double(note.position)), y: y(ofTone: note.tone), width: x(ofTick: Double(max(note.duration, 0))), height: rowHeight)
+    }
+
+    /// The tones with a row between two heights, from the lowest.
+    func tones(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int> {
+        let highest = tone(atY: top)
+        return min(tone(atY: bottom), highest)...highest
+    }
+
+    struct Line: Equatable {
+        enum Kind { case bar, beat, division }
+        var tick: Int
+        var kind: Kind
+        /// From 1. Only where there is room for it.
+        var barNumber: Int?
+    }
+
+    /// The vertical lines between two positions: parts of beats where there is room, and fewer than all bars where there is not.
+    func lines(from left: CGFloat, to right: CGFloat) -> [Line] {
+        guard right >= left, left.isFinite, right.isFinite else { return [] }
+        let barWidth = pointsPerQuarter * CGFloat(Self.quartersPerBar)
+        var barsPerLine = 1
+        while barWidth * CGFloat(barsPerLine) < 20 { barsPerLine *= 2 }
+        var barsPerNumber = barsPerLine
+        while barWidth * CGFloat(barsPerNumber) < 44 { barsPerNumber *= 2 }
+        let ticksPerBar = Self.quartersPerBar * TimeAxis.ticksPerQuarter
+        let step = [4, 2, 1].first { pointsPerQuarter / CGFloat($0) >= ($0 == 1 ? 10 : 20) }.map { TimeAxis.ticksPerQuarter / $0 }
+            ?? barsPerLine * ticksPerBar
+        let first = Int((max(left, 0) / x(ofTick: Double(step))).rounded(.up)) * step
+        let last = right < 0 ? -1 : Int(tick(atX: right).rounded(.down))
+        return stride(from: first, through: last, by: step).map { tick in
+            let bar = tick / ticksPerBar
+            let isBar = tick % ticksPerBar == 0
+            return Line(tick: tick, kind: isBar ? .bar : tick % TimeAxis.ticksPerQuarter == 0 ? .beat : .division,
+                        barNumber: isBar && bar % barsPerNumber == 0 ? bar + 1 : nil)
+        }
+    }
+
+    /// The top left corner to begin with: the first note at the left, and the middle of the melody in the middle.
+    func start(of score: Score, visibleHeight: CGFloat) -> CGPoint {
+        let tones = score.notes.map { min(max($0.tone, Self.tones.lowerBound), Self.tones.upperBound) }
+        let middle = tones.isEmpty ? 60 : (tones.min()! + tones.max()!) / 2
+        let first = score.notes.first.map { max($0.position, 0) } ?? 0
+        let ticksPerBar = Self.quartersPerBar * TimeAxis.ticksPerQuarter
+        return CGPoint(x: x(ofTick: Double(first / ticksPerBar * ticksPerBar)),
+                       y: min(max(y(ofTone: middle) + (rowHeight - visibleHeight) / 2, 0), max(0, height - visibleHeight)))
+    }
+
+    static func isBlackKey(_ tone: Int) -> Bool { [1, 3, 6, 8, 10].contains(tone % 12) }
+
+    /// 60 is C4, as in OpenUtau.
+    static func name(ofTone tone: Int) -> String {
+        ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][tone % 12] + String(tone / 12 - 1)
+    }
+}

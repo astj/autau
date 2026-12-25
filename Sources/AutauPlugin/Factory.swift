@@ -1,3 +1,4 @@
+import AutauEditor
 import CAudioUnit
 import Foundation
 

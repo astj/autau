@@ -63,7 +63,7 @@ public struct TimeAxis: Sendable {
     }
 
     /// Where each tempo begins, for the audio thread.
-    var tempoStarts: [(tick: Int, ms: Double, msPerTick: Double)] { segments.map { ($0.tickPos, $0.msPos, $0.msPerTick) } }
+    public var tempoStarts: [(tick: Int, ms: Double, msPerTick: Double)] { segments.map { ($0.tickPos, $0.msPos, $0.msPerTick) } }
 
     public func milliseconds(atTick tick: Double) -> Double {
         let segment = segments.first { Double($0.tickPos) == tick || Double($0.tickEnd) > tick } ?? segments[segments.count - 1]
