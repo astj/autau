@@ -1,0 +1,144 @@
+import AutauCore
+import Foundation
+import Testing
+@testable import AutauEditor
+
+struct NoteEditingTests {
+    private let layout = PianoRollLayout(pointsPerQuarter: 48, rowHeight: 20)
+    private var settings = EditorSettings(step: .sixteenth)
+
+    /// Three quarters, with a rest before the last.
+    private let content = EditorContent(score: Score(notes: [
+        Note(position: 0, duration: 480, tone: 60, lyric: "か"), Note(position: 480, duration: 480, tone: 62, lyric: "え"),
+        Note(position: 1440, duration: 480, tone: 64, lyric: "る"),
+    ]))
+
+    private func point(_ tick: Double, _ tone: Int) -> CGPoint { CGPoint(x: layout.x(ofTick: tick), y: layout.y(ofTone: tone) + 10) }
+
+    private func tapped(_ content: EditorContent, _ point: CGPoint, _ settings: EditorSettings) -> EditorContent? {
+        guard case .content(let result) = content.tapped(at: point, layout: layout, settings: settings) else { return nil }
+        return result
+    }
+
+    @Test func hits() {
+        let notes = content.score.notes
+        #expect(layout.hit(at: point(100, 60), in: notes) == NoteHit(index: 0, part: .body))
+        #expect(layout.hit(at: point(470, 60), in: notes) == NoteHit(index: 0, part: .end))
+        // Next to its end, but not where another note is.
+        #expect(layout.hit(at: point(1980, 64), in: notes) == NoteHit(index: 2, part: .end))
+        #expect(layout.hit(at: point(2040, 64), in: notes) == nil)
+        #expect(layout.hit(at: point(100, 61), in: notes) == nil)
+        let touching = [Note(position: 0, duration: 480, tone: 60, lyric: ""), Note(position: 480, duration: 480, tone: 60, lyric: "")]
+        #expect(layout.hit(at: point(485, 60), in: touching) == NoteHit(index: 1, part: .body))
+    }
+
+    @Test func tapsSelect() {
+        var settings = settings
+        let selected = tapped(content, point(100, 60), settings)
+        #expect(selected?.selection == [0])
+        #expect(selected?.tapped(at: point(100, 60), layout: layout, settings: settings) == .editLyric(0))
+        #expect(tapped(selected!, point(600, 62), settings)?.selection == [1])
+        #expect(tapped(selected!, point(100, 70), settings)?.selection == [])
+        settings.tool = .range
+        let both = tapped(selected!, point(600, 62), settings)
+        #expect(both?.selection == [0, 1])
+        #expect(tapped(both!, point(100, 60), settings)?.selection == [1])
+    }
+
+    @Test func tapsDraw() {
+        var settings = settings
+        settings.tool = .draw
+        let drawn = tapped(content, point(1000, 67), settings)!
+        #expect(drawn.selection == [2])
+        // Up to the next note.
+        #expect(drawn.score.notes[2] == Note(position: 960, duration: 480, tone: 67, lyric: "あ"))
+        // The one before makes room.
+        let inside = tapped(content, point(250, 67), settings)!
+        #expect(inside.score.notes.map(\.position) == [0, 240, 480, 1440])
+        #expect(inside.score.notes.map(\.duration) == [240, 240, 480, 480])
+        #expect(tapped(content, point(5000, 67), settings)!.score.notes.last?.duration == 480)
+    }
+
+    @Test func dragsMove() {
+        let drag = NoteDrag(from: point(100, 60), content: content, layout: layout, settings: settings)
+        #expect(drag.content(at: point(100, 63)).score.notes[0].tone == 63)
+        #expect(drag.content(at: point(150, 60)).score == content.score)
+        let moved = drag.content(at: point(1100, 60))
+        #expect(moved.selection == [1])
+        #expect(moved.score.notes.map(\.lyric) == ["え", "か", "る"])
+        #expect(moved.score.notes[1].position == 960)
+        #expect(drag.content(at: point(-900, 60)).score.notes[0].position == 0)
+        // Back where it came from, whatever was on the way.
+        #expect(drag.content(at: point(100, 60)).score == content.score)
+
+        var all = content
+        all.selection = [0, 1, 2]
+        let together = NoteDrag(from: point(600, 62), content: all, layout: layout, settings: settings).content(at: point(840, 61))
+        #expect(together.score.notes.map(\.position) == [240, 720, 1680])
+        #expect(together.score.notes.map(\.tone) == [59, 61, 63])
+    }
+
+    @Test func notesOffTheGridSnapOnceTheyMove() {
+        var content = content
+        content.score.notes[0].position = 7
+        let drag = NoteDrag(from: point(100, 60), content: content, layout: layout, settings: settings)
+        #expect(drag.content(at: point(130, 62)).score.notes[0].position == 7)
+        #expect(drag.content(at: point(200, 62)).score.notes[0].position == 120)
+        var settings = settings
+        settings.step = .free
+        #expect(NoteDrag(from: point(100, 60), content: content, layout: layout, settings: settings).content(at: point(110, 60)).score.notes[0].position == 17)
+    }
+
+    @Test func dragsAtTheEndResize() {
+        let drag = NoteDrag(from: point(1910, 64), content: content, layout: layout, settings: settings)
+        #expect(drag.content(at: point(2150, 64)).score.notes[2].duration == 720)
+        #expect(drag.content(at: point(2150, 64)).selection == [2])
+        #expect(drag.content(at: point(0, 64)).score.notes[2].duration == 120)
+        var short = content
+        short.score.notes[2].duration = 30
+        #expect(NoteDrag(from: point(1465, 64), content: short, layout: layout, settings: settings).content(at: point(0, 64)).score.notes[2].duration == 30)
+    }
+
+    @Test func dragsElsewhereSelectOrDraw() {
+        var settings = settings
+        let drag = NoteDrag(from: point(300, 70), content: content, layout: layout, settings: settings)
+        #expect(drag.content(at: point(600, 60)).selection == [0, 1])
+        #expect(drag.range(to: point(0, 60)) == CGRect(x: 0, y: layout.y(ofTone: 70) + 10, width: 30, height: 200))
+        settings.tool = .draw
+        let drawn = NoteDrag(from: point(1000, 67), content: content, layout: layout, settings: settings).content(at: point(1190, 50))
+        #expect(drawn.score.notes[2] == Note(position: 960, duration: 240, tone: 67, lyric: "あ"))
+    }
+
+    @Test func copying() {
+        var content = content
+        content.selection = [1, 2]
+        let copied = content.copied
+        #expect(copied.map(\.position) == [0, 960])
+        content.paste(copied, at: 1440)
+        #expect(content.score.notes.map(\.position) == [0, 480, 1440, 1440, 2400])
+        #expect(content.selection == [3, 4])
+        #expect(content.score.notes.map(\.lyric) == ["か", "え", "る", "え", "る"])
+        content.deleteSelection()
+        #expect(content == self.content)
+        content.paste([], at: 0)
+        #expect(content == self.content)
+        content.selection = [9]
+        #expect(content.copied.isEmpty)
+    }
+
+    @Test func lyrics() {
+        var content = content
+        #expect(content.setLyric("さく", ofNoteAt: 1, isAlias: false) == 2)
+        #expect(content.score.notes.map(\.lyric) == ["か", "さ", "く"])
+        #expect(content.setLyric("きゃあ", ofNoteAt: 2, isAlias: false) == 2)
+        #expect(content.score.notes[2].lyric == "きゃ")
+        #expect(content.setLyric(" a か ", ofNoteAt: 0, isAlias: false) == 0)
+        #expect(content.score.notes[0].lyric == "a か")
+        #expect(content.setLyric("かさ", ofNoteAt: 0, isAlias: true) == 0)
+        #expect(content.score.notes[0].lyric == "かさ")
+        #expect(content.setLyric(" ", ofNoteAt: 0, isAlias: false) == nil)
+        #expect(content.setLyric("あ", ofNoteAt: 3, isAlias: false) == nil)
+        #expect(content.setLyric("ー", ofNoteAt: 1, isAlias: false) == 1)
+        #expect(content.score.notes[1].lyric == "+")
+    }
+}

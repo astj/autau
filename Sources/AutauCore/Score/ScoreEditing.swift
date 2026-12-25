@@ -45,6 +45,21 @@ extension Score {
         notes[index].duration = max(NoteLayout.minimumDuration, duration)
     }
 
+    /// The song has this tempo from `position` on, up to the next change.
+    public mutating func setTempo(_ bpm: Double, at position: Int) {
+        guard bpm.isFinite else { return }
+        let change = TempoChange(position: max(0, position), bpm: bpm.clamped(to: 10...1000))
+        tempos.removeAll { $0.position == change.position }
+        tempos.append(change)
+        tempos.sort { $0.position < $1.position }
+    }
+
+    /// The first tempo stays, as every song has one.
+    public mutating func removeTempo(at position: Int) {
+        guard position > 0 else { return }
+        tempos.removeAll { $0.position == position }
+    }
+
     /// Gives the notes from `index` on a syllable of `text` each, until either runs out. Returns how many got one.
     @discardableResult
     public mutating func setLyrics(_ text: String, from index: Int = 0) -> Int {
@@ -57,7 +72,7 @@ extension Score {
 
     /// Splits lyrics as people write them: kana by kana, without punctuation, where "ー" continues the note before.
     /// Latin letters stay together up to a space.
-    static func syllables(of text: String) -> [String] {
+    public static func syllables(of text: String) -> [String] {
         var syllables: [String] = []
         for word in text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace) {
             var previous: Character?

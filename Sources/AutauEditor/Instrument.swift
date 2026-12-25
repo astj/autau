@@ -13,6 +13,8 @@ public final class Instrument: @unchecked Sendable {
         public var score = Score()
         /// Where the host has the start of the song, in quarter notes.
         public var startBeat = 0.0
+
+        public init() {}
     }
 
     public enum VoicebankState: Sendable {
@@ -97,6 +99,25 @@ public final class Instrument: @unchecked Sendable {
         }
     }
 
+    /// Not a step to undo, and undoing keeps it.
+    public func rename(_ name: String) {
+        change { document in
+            let old = document.score.name
+            document.score.name = name
+            for i in undoStack.indices where undoStack[i].name == old { undoStack[i].name = name }
+            for i in redoStack.indices where redoStack[i].name == old { redoStack[i].name = name }
+        }
+    }
+
+    /// Goes on with another song.
+    public func open(_ document: Document) {
+        change {
+            $0 = document
+            undoStack = []
+            redoStack = []
+        }
+    }
+
     public func setStartBeat(_ beat: Double) {
         change { $0.startBeat = beat }
     }
@@ -168,7 +189,9 @@ public final class Instrument: @unchecked Sendable {
         var document: Document
     }
 
-    public func savedState() throws -> Data {
+    public func savedState() throws -> Data { try Self.savedState(of: document) }
+
+    public static func savedState(of document: Document) throws -> Data {
         try JSONEncoder().encode(SavedState(document: document))
     }
 
@@ -177,13 +200,19 @@ public final class Instrument: @unchecked Sendable {
         case tooNew
     }
 
-    /// Changes nothing when it throws.
-    public func restore(_ data: Data) throws {
+    public static func document(fromSavedState data: Data) throws -> Document {
         struct Header: Codable { var version: Int }
         guard try JSONDecoder().decode(Header.self, from: data).version <= SavedState.currentVersion else {
             throw RestoreError.tooNew
         }
-        let document = try JSONDecoder().decode(SavedState.self, from: data).document
+        var document = try JSONDecoder().decode(SavedState.self, from: data).document
+        document.score = document.score.limited
+        return document
+    }
+
+    /// Changes nothing when it throws.
+    public func restore(_ data: Data) throws {
+        let document = try Self.document(fromSavedState: data)
         apply {
             $0 = document
             undoStack = []

@@ -1,0 +1,86 @@
+import AutauCore
+import Foundation
+
+/// The numbers of a vibrato that can be set.
+enum VibratoValue: CaseIterable, Sendable {
+    case length, depth, period, fadeIn, fadeOut
+
+    /// Shorter vibratos than the lowest length are turned off instead.
+    var range: ClosedRange<Float> {
+        switch self {
+        case .length: 5...100
+        case .depth: 5...200
+        case .period: 50...500
+        case .fadeIn, .fadeOut: 0...100
+        }
+    }
+
+    func value(in vibrato: Vibrato) -> Float {
+        switch self {
+        case .length: vibrato.length
+        case .depth: vibrato.depth
+        case .period: vibrato.period
+        case .fadeIn: vibrato.fadeIn
+        case .fadeOut: vibrato.fadeOut
+        }
+    }
+}
+
+extension Vibrato {
+    /// What turning it on gives.
+    static let usual = Vibrato(length: 60, period: 180, depth: 30, fadeIn: 20, fadeOut: 10)
+
+    func with(_ value: Float, for kind: VibratoValue) -> Vibrato {
+        func pick(_ other: VibratoValue, _ old: Float) -> Float { kind == other ? value : old }
+        // The fade that is set stays as it is set, and the other one gives way.
+        let fadeOut = kind == .fadeIn ? min(fadeOut, 100 - value) : pick(.fadeOut, fadeOut)
+        return Vibrato(length: pick(.length, length), period: pick(.period, period), depth: pick(.depth, depth),
+                       fadeIn: pick(.fadeIn, fadeIn), fadeOut: fadeOut, shift: shift, drift: drift)
+    }
+}
+
+/// How notes are sung: the selected ones or, with none selected, all that have nothing of their own.
+extension EditorContent {
+    private var selected: [Int] { selection.filter(score.notes.indices.contains) }
+
+    /// Of the first selected note, or of the song.
+    func value(of expression: NoteExpression) -> Float {
+        let song = score.defaultExpressions[expression] ?? expression.defaultValue
+        return selected.first.flatMap { score.notes[$0].expressions[expression] } ?? song
+    }
+
+    /// Whether there is something to take back with `set(nil, for:)`.
+    func isSet(_ expression: NoteExpression) -> Bool {
+        let selected = selected
+        return selected.isEmpty ? score.defaultExpressions[expression] != nil : selected.contains { score.notes[$0].expressions[expression] != nil }
+    }
+
+    /// - Parameter value: nil for that of the song, and for the usual one of the song.
+    mutating func set(_ value: Float?, for expression: NoteExpression) {
+        let value = value.map { min(max($0, expression.range.lowerBound), expression.range.upperBound) }
+        let selected = selected
+        if selected.isEmpty {
+            score.defaultExpressions[expression] = value
+        }
+        for index in selected {
+            score.notes[index].expressions[expression] = value
+        }
+    }
+
+    /// Of the first selected note; nil without one.
+    var vibrato: Vibrato? { selected.first.map { score.notes[$0].vibrato } }
+
+    /// Notes without a vibrato get the usual one with this value.
+    mutating func setVibrato(_ value: Float, for kind: VibratoValue) {
+        for index in selected {
+            let vibrato = score.notes[index].vibrato
+            score.notes[index].vibrato = (vibrato.length > 0 ? vibrato : .usual).with(value, for: kind)
+        }
+    }
+
+    mutating func setVibrato(isOn: Bool) {
+        for index in selected where (score.notes[index].vibrato.length > 0) != isOn {
+            score.notes[index].vibrato = isOn ? .usual : Vibrato()
+        }
+    }
+}

@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
 import AutauCore
 import CRenderKernel
+import Foundation
 import SwiftUI
 
 /// Plays the song where no host does.
@@ -13,7 +14,7 @@ public protocol EditorPlayer: AnyObject {
 
 /// What the window shows of an `Instrument`, which hosts and background threads change too.
 @MainActor
-final class EditorModel: ObservableObject {
+public final class EditorModel: ObservableObject {
     struct Status: Equatable {
         var voicebank = "なし"
         var isVoicebankMissing = false
@@ -28,19 +29,36 @@ final class EditorModel: ObservableObject {
         var canRedo = false
     }
 
-    let instrument: Instrument
+    public let instrument: Instrument
     let player: (any EditorPlayer)?
-    @Published private(set) var document: Instrument.Document
+    @Published public private(set) var document: Instrument.Document
     @Published private(set) var status = Status()
-    @Published var message = ""
+    @Published public var message = ""
     /// Where playing starts, in seconds from the start of the song. Hosts have their own.
     @Published var cursor = 0.0
+    @Published var settings = EditorSettings()
+    /// Indices of notes in what `content` shows.
+    @Published private(set) var selection: IndexSet = []
+    /// What a drag would do if it ended now.
+    @Published private(set) var preview: EditorContent?
+    /// The note whose lyric is being typed.
+    @Published private(set) var lyricIndex: Int?
+    /// What was typed so far. The note keeps its lyric while this is empty.
+    @Published var lyric = ""
+    /// Copied notes, from tick 0 on.
+    @Published private(set) var clipboard: [Note] = []
     private(set) var timeAxis: TimeAxis
+    /// Those of `content`.
     private(set) var pitchLines: [PitchLine]
+    /// Those of a file that was opened, to choose from.
+    @Published var parts: [Score] = []
+    /// Takes songs that are read from files, where they should not replace this one.
+    public var openScore: ((Score) -> Void)?
     /// Goes up with each song that is opened here.
     @Published private(set) var openedSongs = 0
 
-    init(instrument: Instrument, player: (any EditorPlayer)?) {
+    /// - Parameter player: where no host plays the song.
+    public init(instrument: Instrument, player: (any EditorPlayer)? = nil) {
         self.instrument = instrument
         self.player = player
         let document = instrument.document
@@ -56,8 +74,11 @@ final class EditorModel: ObservableObject {
         return player == nil || kernel.is_playing ? kernel.seconds : cursor
     }
 
+    /// The place on the grid next to the cursor, or to the host's position.
+    var cursorTick: Int { max(0, settings.step.rounded(Double(timeAxis.tick(atMilliseconds: playhead * 1000)))) }
+
     /// Looks for changes; call it a few times a second.
-    func refresh() {
+    public func refresh() {
         let document = instrument.document
         if document != self.document {
             let changesTempo = document.score.tempos != self.document.score.tempos
@@ -68,6 +89,8 @@ final class EditorModel: ObservableObject {
                 pitchLines = PitchLine.lines(of: document.score)
             }
             self.document = document
+            selection = IndexSet(selection.filter { $0 < document.score.notes.count })
+            if let index = lyricIndex, index >= document.score.notes.count { lyricIndex = nil }
             // The player goes by the tempos it was started with.
             if changesTempo, status.isPlaying { player?.play(instrument, from: playhead) }
         }
@@ -119,40 +142,155 @@ final class EditorModel: ObservableObject {
         if status.isPlaying { player?.play(instrument, from: cursor) }
     }
 
-    func edit(_ body: (inout Score) -> Void) {
+    public func edit(_ body: (inout Score) -> Void) {
         instrument.editScore(body)
         refresh()
     }
 
+    // MARK: Notes
+
+    /// What to show: the song, or what a drag makes of it.
+    var content: EditorContent { preview ?? EditorContent(score: document.score, selection: selection) }
+
+    private func apply(_ content: EditorContent) {
+        edit { $0 = content.score }
+        selection = content.selection
+    }
+
+    /// Changes notes in one step for undoing.
+    func change(_ body: (inout EditorContent) -> Void) {
+        endLyric()
+        var content = content
+        body(&content)
+        apply(content)
+    }
+
+    func tap(at point: CGPoint, layout: PianoRollLayout) {
+        endLyric()
+        switch content.tapped(at: point, layout: layout, settings: settings) {
+        case .content(let content): apply(content)
+        case .editLyric(let index): beginLyric(at: index)
+        }
+    }
+
+    func show(_ content: EditorContent?) {
+        let old = self.content.score
+        preview = content
+        if self.content.score != old {
+            pitchLines = PitchLine.lines(of: self.content.score)
+        }
+    }
+
+    func endDrag(_ content: EditorContent) {
+        apply(content)
+        show(nil)
+    }
+
+    func copy() { clipboard = content.copied }
+
+    /// At the cursor, or at the host's position.
+    func paste() {
+        change { $0.paste(clipboard, at: cursorTick) }
+    }
+
+    func selectAll() { selection = IndexSet(document.score.notes.indices) }
+
+    // MARK: Lyrics
+
+    func beginLyric(at index: Int) {
+        guard document.score.notes.indices.contains(index) else { return }
+        selection = [index]
+        lyric = ""
+        lyricIndex = index
+    }
+
+    /// Keeps what was typed.
+    func endLyric() {
+        guard lyricIndex != nil else { return }
+        _ = commitLyric()
+        lyricIndex = nil
+    }
+
+    /// Keeps what was typed and goes on with the next note.
+    func submitLyric() {
+        guard let last = commitLyric(), last + 1 < document.score.notes.count else {
+            lyricIndex = nil
+            if let last = document.score.notes.indices.last { selection = [last] }
+            return
+        }
+        beginLyric(at: last + 1)
+    }
+
+    private func commitLyric() -> Int? {
+        guard let index = lyricIndex, document.score.notes.indices.contains(index) else { return nil }
+        var content = content
+        guard let last = content.setLyric(lyric, ofNoteAt: index, isAlias: document.usesLyricsAsAliases) else { return index }
+        apply(content)
+        return last
+    }
+
     func undo() {
+        lyricIndex = nil
         instrument.undo()
         refresh()
     }
 
     func redo() {
+        lyricIndex = nil
         instrument.redo()
         refresh()
     }
 
-    func openVoicebank(_ url: URL) {
-        keepAccess(to: url)
+    /// - Parameter isPicked: by the user, from anywhere.
+    public func openVoicebank(_ url: URL, isPicked: Bool = true) {
+        if isPicked { keepAccess(to: url) }
         instrument.setVoicebank(path: url.path)
         refresh()
     }
 
-    func openSong(_ url: URL) {
+    /// Reads a UST or MIDI file. Asks which part to take when there are several.
+    public func openSong(_ url: URL) {
         keepAccess(to: url)
         do {
             let parts = try SongFile.load(contentsOf: url)
-            stop()
-            cursor = 0
-            instrument.setScore(parts[0])
-            openedSongs += 1
-            message = parts.count == 1 ? "" : "\(parts.count) パートのうち、最初の「\(parts[0].name)」を読み込みました。"
+            message = ""
+            if parts.count == 1 {
+                openPart(parts[0])
+            } else {
+                self.parts = parts
+            }
         } catch {
             message = "\(url.lastPathComponent) を読めません: \(error)"
         }
+    }
+
+    func openPart(_ score: Score) {
+        parts = []
+        if let openScore {
+            openScore(score)
+        } else {
+            prepareForSong()
+            instrument.setScore(score)
+            openedSongs += 1
+            refresh()
+        }
+    }
+
+    /// Goes on with another song, without a way back to this one.
+    public func open(_ document: Instrument.Document) {
+        prepareForSong()
+        instrument.open(document)
+        openedSongs += 1
         refresh()
+    }
+
+    /// Before another song takes the place of this one.
+    private func prepareForSong() {
+        stop()
+        cursor = 0
+        preview = nil
+        lyricIndex = nil
+        selection = []
     }
 
     /// On an iPad, files that were picked are out of reach without this. Voicebanks are read from all the time, so it

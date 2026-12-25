@@ -54,6 +54,20 @@ struct ScoreEditingTests {
         #expect(score.notes.map(\.duration) == [100, 240, 10])
     }
 
+    @Test func tempos() {
+        var score = Score()
+        score.setTempo(90, at: 960)
+        score.setTempo(100, at: 480)
+        score.setTempo(1e9, at: 960)
+        score.setTempo(.nan, at: 0)
+        #expect(score.tempos == [.init(position: 0, bpm: 120), .init(position: 480, bpm: 100), .init(position: 960, bpm: 1000)])
+        score.removeTempo(at: 480)
+        score.removeTempo(at: 0)
+        #expect(score.tempos.map(\.position) == [0, 960])
+        score.setTempo(140, at: 0)
+        #expect(score.tempos[0].bpm == 140)
+    }
+
     @Test func syllables() {
         #expect(Score.syllables(of: "きゃべつっティーか\u{3099}") == ["きゃ", "べ", "つ", "っ", "ティ", "+", "が"])
         #expect(Score.syllables(of: "かえるの、うた！ 「きゃ」・\nよ～") == ["か", "え", "る", "の", "う", "た", "きゃ", "・", "よ", "+"])
