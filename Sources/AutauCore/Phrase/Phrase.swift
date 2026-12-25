@@ -36,6 +36,24 @@ public struct Phrase: Hashable, Sendable {
     /// Hz, per frame.
     var f0: [Double]
 
+    /// The phrase without its place in the song: what its samples depend on.
+    var sound: Phrase {
+        // Moving a phrase changes the last digits of positions within it.
+        func rounded(_ value: Double) -> Double { (value * 1e6).rounded() / 1e6 }
+        var sound = self
+        sound.startMs = 0
+        sound.lengthMs = rounded(lengthMs)
+        for i in segments.indices {
+            sound.segments[i].skip = rounded(segments[i].skip)
+            sound.segments[i].stretchedLength = rounded(segments[i].stretchedLength)
+            sound.segments[i].position = rounded(segments[i].position)
+            sound.segments[i].length = rounded(segments[i].length)
+            sound.segments[i].fadeIn = rounded(segments[i].fadeIn)
+            sound.segments[i].fadeOut = rounded(segments[i].fadeOut)
+        }
+        return sound
+    }
+
     /// Splits a score into phrases. Notes that cannot be sung are left out and reported in `problems`.
     static func build(score: Score, voicebank: Voicebank, phonemizer: any Phonemizer) -> (phrases: [Phrase], problems: [RenderProblem]) {
         let timeAxis = TimeAxis(tempos: score.tempos)

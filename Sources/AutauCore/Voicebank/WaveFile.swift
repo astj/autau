@@ -92,21 +92,35 @@ public struct WaveFile: Sendable {
         if rate == sampleRate || samples.isEmpty {
             return WaveFile(samples: samples, sampleRate: rate)
         }
-        let step = Double(sampleRate) / Double(rate)
-        let cutoff = min(1, 1 / step)
+        // Output samples fall between input samples in only so many ways, each with its own row of weights.
+        var (divisor, remainder) = (rate, sampleRate % rate)
+        while remainder != 0 {
+            (divisor, remainder) = (remainder, divisor % remainder)
+        }
+        let phases = rate / divisor
+        let cutoff = min(1, Double(rate) / Double(sampleRate))
         let halfWidth = 32 / cutoff
-        let output = (0..<Int(Double(samples.count) / step)).map { i -> Float in
-            let center = Double(i) * step
-            let first = max(0, Int((center - halfWidth).rounded(.up)))
-            let last = min(samples.count - 1, Int(center + halfWidth))
-            guard first <= last else { return 0 }
-            var sum = 0.0
-            for j in first...last {
-                let x = Double(j) - center
-                let sinc = x == 0 ? 1 : sin(.pi * x * cutoff) / (.pi * x * cutoff)
-                sum += Double(samples[j]) * sinc * cutoff * (0.5 + 0.5 * cos(.pi * x / halfWidth))
+        let reach = Int(halfWidth.rounded(.up))
+        let width = 2 * reach + 1
+        let weights = (0..<phases * width).map { i -> Float in
+            let x = Double(i % width - reach) - Double(i / width) / Double(phases)
+            guard abs(x) < halfWidth else { return 0 }
+            let sinc = x == 0 ? 1 : sin(.pi * x * cutoff) / (.pi * x * cutoff)
+            return Float(sinc * cutoff * (0.5 + 0.5 * cos(.pi * x / halfWidth)))
+        }
+        let count = samples.count
+        let output = samples.withUnsafeBufferPointer { samples in
+            weights.withUnsafeBufferPointer { weights in
+                (0..<count * rate / sampleRate).map { i -> Float in
+                    let (center, offset) = (i * sampleRate).quotientAndRemainder(dividingBy: rate)
+                    let row = offset / divisor * width - (center - reach)
+                    var sum: Float = 0
+                    for j in max(0, center - reach)...min(count - 1, center + reach) {
+                        sum += samples[j] * weights[row + j]
+                    }
+                    return sum
+                }
             }
-            return Float(sum)
         }
         return WaveFile(samples: output, sampleRate: rate)
     }

@@ -107,17 +107,17 @@ struct AnalyzedSegment {
     let fadeOutStart: Int
     let end: Int
 
-    init(_ segment: Phrase.Segment, source: SourceSample) throws {
+    init(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws {
         let frameMs = Worldline.frameMs
         skip = Int((segment.skip / frameMs).roundedToEven)
         start = max(0, Int((segment.position / frameMs).roundedToEven))
         fadeInEnd = max(start + 1, Int(((segment.position + segment.fadeIn) / frameMs).roundedToEven))
         end = Int(((segment.position + segment.length) / frameMs).roundedToEven)
         fadeOutStart = min(end - 1, Int(((segment.position + segment.length - segment.fadeOut) / frameMs).roundedToEven))
-        features = try Self.stretch(segment, source: source)
+        features = try Self.stretch(segment, source: source, cache: cache)
     }
 
-    private static func stretch(_ segment: Phrase.Segment, source: SourceSample) throws -> Worldline.Features {
+    private static func stretch(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws -> Worldline.Features {
         let frameMs = Worldline.frameMs
         let hop = Worldline.hopSize
         let totalMs = Double(source.samples.count) / Double(Worldline.sampleRate) * 1000
@@ -135,10 +135,9 @@ struct AnalyzedSegment {
         let available = from * hop..<max(from * hop, min(source.samples.count, to * hop))
         samples.replaceSubrange(0..<available.count, with: source.samples[available])
         let gain = Float(segment.volume) * 0.01 * levelingGain(samples, f0: f0, filePeak: source.peak, amount: segment.normalize)
-        for i in samples.indices {
-            samples[i] *= gain
+        let analyzed = cache.analysis(for: .init(file: segment.file, from: from, to: to, gain: gain)) {
+            Worldline.analyze(samples.map { $0 * gain }, f0: f0)
         }
-        let analyzed = Worldline.analyze(samples, f0: f0)
 
         // The consonant keeps its speed, set by the velocity. The rest is slowed down to fill the length, never sped up.
         let count = Int((segment.stretchedLength / frameMs).rounded(.up))
@@ -160,8 +159,10 @@ struct AnalyzedSegment {
             let t = index + 1 < f0.count ? position - Double(index) : 0
             result.f0[i] = f0[index] * (1 - t) + f0[next] * t
             for k in 0..<bins {
-                result.spectrum[i * bins + k] = analyzed.spectrum[index * bins + k] * (1 - t) + analyzed.spectrum[next * bins + k] * t
-                result.aperiodicity[i * bins + k] = analyzed.aperiodicity[index * bins + k] * (1 - t) + analyzed.aperiodicity[next * bins + k] * t
+                result.spectrum[i * bins + k] = Double(analyzed.spectrum[index * bins + k]) * (1 - t)
+                    + Double(analyzed.spectrum[next * bins + k]) * t
+                result.aperiodicity[i * bins + k] = Double(analyzed.aperiodicity[index * bins + k]) * (1 - t)
+                    + Double(analyzed.aperiodicity[next * bins + k]) * t
             }
         }
         return result

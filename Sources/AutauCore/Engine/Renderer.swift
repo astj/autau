@@ -14,6 +14,7 @@ public final class Renderer: Sendable {
     public let voicebank: Voicebank
     public let phonemizer: any Phonemizer
     private let sources = SourceCache()
+    private let analyses = AnalysisCache(limit: 128 << 20)
 
     public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer()) {
         self.voicebank = voicebank
@@ -28,7 +29,7 @@ public final class Renderer: Sendable {
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
         let segments = try phrase.segments.map { segment in
             do {
-                return try AnalyzedSegment(segment, source: sources.sample(at: segment.file))
+                return try AnalyzedSegment(segment, source: sources.sample(at: segment.file), cache: analyses)
             } catch {
                 throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
             }

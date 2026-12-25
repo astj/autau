@@ -28,11 +28,13 @@ let package = Package(
             exclude: ["LICENSE.txt"],
             cxxSettings: [.define("FP_TYPE", to: "double"), .headerSearchPath(".")]
         ),
-        .target(name: "AutauCore", dependencies: ["CWorldline", "Yams"]),
+        // What runs on the audio thread.
+        .target(name: "CRenderKernel"),
+        .target(name: "AutauCore", dependencies: ["CRenderKernel", "CWorldline", "Yams"]),
         .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.
         .target(name: "AutauTestKit", dependencies: ["AutauCore"]),
-        .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauTestKit"], resources: [.copy("Reference")]),
+        .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),
     ],
     cxxLanguageStandard: .cxx17
 )

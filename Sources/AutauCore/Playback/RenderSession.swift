@@ -1,0 +1,257 @@
+import Foundation
+
+/// Keeps a kernel supplied with the audio of a score that changes. Rendering happens on background threads, only for
+/// phrases whose sound is not known yet, from the playback position on. Safe to use from several threads, but not from
+/// the audio thread.
+public final class RenderSession: @unchecked Sendable {
+    public struct Status: Sendable {
+        public var phraseCount = 0
+        /// Phrases that play, or that failed.
+        public var finishedCount = 0
+        public var problems: [RenderProblem] = []
+        public var errors: [RenderError] = []
+        /// Whether everything asked for so far is in.
+        public var isFinished = true
+    }
+
+    private struct Request {
+        var score: Score
+        var startBeat: Double
+        var sampleRate: Int
+        var renderer: Renderer
+    }
+
+    /// What a clip was made from.
+    private struct Key: Hashable {
+        var sound: Phrase
+        var sampleRate: Int
+        /// Aliases mean other files in another voicebank, but phrases name files, and those may change on disk.
+        var renderer: ObjectIdentifier
+    }
+
+    private struct Item {
+        var phrase: Phrase
+        var key: Key
+        var start: Int
+    }
+
+    private struct CachedClip {
+        var clip: Clip
+        var lastUse: Int
+    }
+
+    private struct Plan {
+        var request: Request
+        var timeAxis: TimeAxis
+        var items: [Item]
+        var problems: [RenderProblem]
+    }
+
+    public let kernel = RenderKernel()
+
+    private let queue = DispatchQueue(label: "autau.render", qos: .userInitiated, attributes: .concurrent)
+    private let maxWorkers: Int
+    /// Bytes of audio to keep that the score does not use at the moment, for undo and the like.
+    private let cacheLimit: Int
+
+    /// Guards everything below, and is signalled when any of it changes.
+    private let condition = NSCondition()
+    private var latest: Request
+    private var hasRequest = false
+    private var isPlanning = false
+    private var plan: Plan?
+    private var clips: [Key: CachedClip] = [:]
+    private var errors: [Key: RenderError] = [:]
+    private var inProgress: Set<Key> = []
+    private var workers = 0
+    private var useCount = 0
+    private var renderCountStorage = 0
+
+    /// - Parameter workers: how many phrases to render at a time; by default one core is left alone.
+    public init(renderer: Renderer, sampleRate: Int = Renderer.sampleRate, workers: Int? = nil, cacheLimit: Int = 128 << 20) {
+        latest = Request(score: Score(), startBeat: 0, sampleRate: sampleRate, renderer: renderer)
+        maxWorkers = max(1, workers ?? ProcessInfo.processInfo.activeProcessorCount - 1)
+        self.cacheLimit = cacheLimit
+    }
+
+    // MARK: Changes. All return at once.
+
+    /// `startBeat`: where the host has the start of the song, in quarter notes.
+    public func setScore(_ score: Score, startBeat: Double = 0) {
+        request {
+            $0.score = score
+            $0.startBeat = startBeat
+        }
+    }
+
+    public func setSampleRate(_ sampleRate: Int) {
+        request { $0.sampleRate = sampleRate }
+    }
+
+    /// For another voicebank, or the same one read again.
+    public func setRenderer(_ renderer: Renderer) {
+        request { $0.renderer = renderer }
+    }
+
+    private func request(_ change: (inout Request) -> Void) {
+        condition.lock()
+        defer { condition.unlock() }
+        change(&latest)
+        hasRequest = true
+        if !isPlanning {
+            isPlanning = true
+            queue.async { [weak self] in
+                while self?.makePlan() == true {}
+            }
+        }
+    }
+
+    // MARK: Results
+
+    public var status: Status {
+        kernel.collect()
+        condition.lock()
+        defer { condition.unlock() }
+        var status = Status()
+        if let plan {
+            status.phraseCount = plan.items.count
+            status.finishedCount = plan.items.count { clips[$0.key] != nil || errors[$0.key] != nil }
+            status.problems = plan.problems
+            status.errors = plan.items.compactMap { errors[$0.key] }
+        }
+        status.isFinished = isFinished
+        return status
+    }
+
+    /// Waits until the kernel has all audio of the latest score. For offline rendering, where the host allows it.
+    /// Returns false when `timeout` seconds pass first; without one there is no limit.
+    @discardableResult
+    public func waitUntilFinished(timeout: TimeInterval? = nil) -> Bool {
+        let deadline = timeout.map { Date(timeIntervalSinceNow: $0) }
+        condition.lock()
+        defer { condition.unlock() }
+        while !isFinished {
+            if let deadline {
+                if !condition.wait(until: deadline) {
+                    return isFinished
+                }
+            } else {
+                condition.wait()
+            }
+        }
+        return true
+    }
+
+    /// How many phrases were rendered so far.
+    var renderCount: Int { condition.withLock { renderCountStorage } }
+
+    private var isFinished: Bool {
+        !hasRequest && !isPlanning && (plan?.items.allSatisfy { clips[$0.key] != nil || errors[$0.key] != nil } ?? true)
+    }
+
+    // MARK: Planning
+
+    /// Returns whether to go on. Only the latest of the requests that came in meanwhile is looked at.
+    private func makePlan() -> Bool {
+        condition.lock()
+        guard hasRequest else {
+            isPlanning = false
+            condition.broadcast()
+            condition.unlock()
+            return false
+        }
+        hasRequest = false
+        let request = latest
+        condition.unlock()
+
+        let (phrases, problems) = request.renderer.phrases(of: request.score)
+        let items = phrases.map { phrase in
+            Item(phrase: phrase, key: Key(sound: phrase.sound, sampleRate: request.sampleRate, renderer: ObjectIdentifier(request.renderer)),
+                 start: Int(phrase.startMs * Double(request.sampleRate) / 1000))
+        }
+        let timeAxis = TimeAxis(tempos: request.score.tempos)
+
+        condition.lock()
+        defer { condition.unlock() }
+        plan = Plan(request: request, timeAxis: timeAxis, items: items, problems: problems)
+        // A failure may have been fixed since.
+        errors = [:]
+        useCount += 1
+        for item in items {
+            clips[item.key]?.lastUse = useCount
+        }
+        trimCache()
+        publish()
+        while workers < maxWorkers, workers < items.count {
+            workers += 1
+            queue.async { [weak self] in
+                while self?.renderNext() == true {}
+            }
+        }
+        return true
+    }
+
+    /// Drops the clips that were not used for the longest time.
+    private func trimCache() {
+        let unused = clips.filter { $0.value.lastUse != useCount }.sorted { $0.value.lastUse > $1.value.lastUse }
+        var bytes = 0
+        for (key, cached) in unused {
+            bytes += cached.clip.samples.count * MemoryLayout<Float>.size
+            if bytes > cacheLimit {
+                clips[key] = nil
+            }
+        }
+    }
+
+    /// With the lock held.
+    private func publish() {
+        guard let plan else { return }
+        kernel.publish(plan.items.compactMap { item in clips[item.key].map { (item.start, $0.clip) } }, timeAxis: plan.timeAxis,
+                       sampleRate: Double(plan.request.sampleRate), startBeat: plan.request.startBeat)
+        condition.broadcast()
+    }
+
+    // MARK: Rendering
+
+    /// Returns whether to go on.
+    private func renderNext() -> Bool {
+        condition.lock()
+        guard let plan, let item = nextItem(of: plan) else {
+            workers -= 1
+            condition.unlock()
+            return false
+        }
+        inProgress.insert(item.key)
+        condition.unlock()
+
+        let result = Result {
+            let samples = try plan.request.renderer.render(item.phrase).samples
+            return Clip(WaveFile(samples: samples).resampled(to: item.key.sampleRate).samples)
+        }
+
+        condition.lock()
+        defer { condition.unlock() }
+        inProgress.remove(item.key)
+        renderCountStorage += 1
+        switch result {
+        case .success(let clip): clips[item.key] = CachedClip(clip: clip, lastUse: useCount)
+        case .failure(let error):
+            errors[item.key] = error as? RenderError ?? RenderError(alias: "", file: plan.request.renderer.voicebank.directory, underlying: error)
+        }
+        publish()
+        return true
+    }
+
+    /// What plays next comes first, then what is before it.
+    private func nextItem(of plan: Plan) -> Item? {
+        let position = kernel.status.seconds * 1000
+        var fallback: Item?
+        for item in plan.items where clips[item.key] == nil && errors[item.key] == nil && !inProgress.contains(item.key) {
+            if item.phrase.startMs + item.phrase.lengthMs > position {
+                return item
+            }
+            fallback = fallback ?? item
+        }
+        return fallback
+    }
+}
