@@ -30,6 +30,11 @@ public final class Renderer: Sendable {
     private let sources = SourceCache()
     private let analyses = AnalysisCache(limit: 128 << 20)
 
+    // About three minutes of mono audio. Each renderer owns a single voicebank.
+    private let resamples = RenderCache<ClassicItem.ResampleKey, [Float]>(limit: 32 << 20) { key, samples in
+        key.pitchBytes + samples.count * MemoryLayout<Float>.stride
+    }
+
     public convenience init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer()) {
         self.init(voicebank: voicebank, phonemizer: phonemizer, engine: .worldlineR)
     }
@@ -58,11 +63,11 @@ public final class Renderer: Sendable {
             var output: [Float] = []
             var alignment = PhaseAlignment()
             for segment in phrase.segments {
-                try withSource(segment) { source in
-                    guard let item = segment.classic, item.engine == engine else { throw Failure.incompatiblePhrase }
-                    let audio = try item.resample(segment, source: source, cache: analyses)
-                    item.mix(audio, alignment: &alignment, into: &output)
+                guard let item = segment.classic, item.engine == engine else { throw Failure.incompatiblePhrase }
+                let audio = try resamples.value(for: item.resampleKey(for: segment)) {
+                    try withSource(segment) { try item.resample(segment, source: $0, cache: analyses) }
                 }
+                item.mix(audio, alignment: &alignment, into: &output)
             }
             samples = output
         }

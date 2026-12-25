@@ -122,7 +122,7 @@ public struct Phrase: Hashable, Sendable {
                                         count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis)
         if case let .classic(wavtool) = engine {
             for (index, phoneme) in phonemes.enumerated() {
-                segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, pitches: pitches,
+                segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, score: score, pitches: pitches,
                                                       phraseStart: start, pitchStart: pitchStart, timeAxis: timeAxis,
                                                       wavtool: wavtool)
             }

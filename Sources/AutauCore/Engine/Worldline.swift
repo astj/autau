@@ -60,13 +60,13 @@ enum Worldline {
         return features
     }
 
-    static func synthesize(_ features: Features, voice: Voice) -> [Float] {
+    static func synthesize(_ features: Features, voice: Voice, tension: Double = 0.5, voicing: Double = 1) -> [Float] {
         let count = features.count
         var features = features
         var voice = voice
         var output = [Double](repeating: 0, count: Int(WorldSynthesisSampleCount(Int32(count), frameMs, Int32(sampleRate))))
-        var tension = [Double](repeating: 0.5, count: count)
-        var voicing = [Double](repeating: 1, count: count)
+        var tension = [Double](repeating: tension, count: count)
+        var voicing = [Double](repeating: voicing, count: count)
         _ = WorldSynthesis(&features.f0, Int32(count), &features.spectrum, false, Int32(bins), &features.aperiodicity, false, Int32(fftSize),
                            frameMs, Int32(sampleRate), &output, &voice.gender, &tension, &voice.breathiness, &voicing)
         return output.map { Float($0) }

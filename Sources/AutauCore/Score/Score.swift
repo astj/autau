@@ -61,20 +61,23 @@ public struct Score: Codable, Hashable, Sendable {
 public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, CodingKeyRepresentable {
     case velocity, volume, attack, decay, modulation, gender, breath, lowpass, normalize
 
+    /// Classic worldline flags Mt, Mb and Mv. Mb is independent of the UTAU B flag.
+    case tension, breathiness, voicing
+
     public var range: ClosedRange<Float> {
         switch self {
         case .velocity, .volume, .attack: 0...200
-        case .gender: -100...100
-        case .decay, .modulation, .breath, .lowpass, .normalize: 0...100
+        case .gender, .tension, .breathiness: -100...100
+        case .decay, .modulation, .breath, .lowpass, .normalize, .voicing: 0...100
         }
     }
 
     public var defaultValue: Float {
         switch self {
-        case .velocity, .volume, .attack: 100
+        case .velocity, .volume, .attack, .voicing: 100
         case .normalize: 86
         case .breath: 50
-        case .decay, .modulation, .gender, .lowpass: 0
+        case .decay, .modulation, .gender, .lowpass, .tension, .breathiness: 0
         }
     }
 
@@ -85,6 +88,9 @@ public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, C
         case "B": self = .breath
         case "H": self = .lowpass
         case "P": self = .normalize
+        case "Mt": self = .tension
+        case "Mb": self = .breathiness
+        case "Mv": self = .voicing
         default: return nil
         }
     }

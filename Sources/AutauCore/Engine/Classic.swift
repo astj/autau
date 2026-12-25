@@ -15,13 +15,47 @@ struct ClassicItem: Hashable, Sendable {
     private let tail: PhaseWindow?
     var engine: Renderer.Engine { head == nil ? .classic : .classic(wavtool: .convergence) }
 
+    fileprivate struct Flags: Hashable, Sendable {
+        let tension, breathiness, voicing: Int
+
+        init(score: Score, note: Note) {
+            func value(_ parameter: NoteExpression) -> Int {
+                let raw = score.value(parameter, of: note)
+                return Int(raw.isFinite ? raw.clamped(to: parameter.range) : parameter.defaultValue)
+            }
+            tension = value(.tension)
+            breathiness = value(.breathiness)
+            voicing = value(.voicing)
+        }
+    }
+    private let flags: Flags
+
+    /// Inputs to worldline only. Placement, phase correction and the envelope belong to the wavtool.
+    struct ResampleKey: Hashable, Sendable {
+        let file: URL
+        let offset, consonant, cutoff, stretchedLength: Double
+        let velocity, volume, normalize, gender: Int
+        fileprivate let flags: Flags
+        let pitch: [Double]
+
+        var pitchBytes: Int { pitch.count * MemoryLayout<Double>.stride }
+    }
+
+    func resampleKey(for segment: Phrase.Segment) -> ResampleKey {
+        ResampleKey(file: segment.file, offset: segment.offset, consonant: segment.consonant,
+                    cutoff: segment.cutoff, stretchedLength: segment.stretchedLength,
+                    velocity: segment.velocity, volume: segment.volume, normalize: segment.normalize,
+                    gender: segment.gender, flags: flags, pitch: pitch)
+    }
+
     private let pitch: [Double]
     private let startMs: Double
 
     private static let padding = 2
 
-    init(_ segment: Phrase.Segment, phoneme: Phoneme, pitches: [Float], phraseStart: Double,
+    init(_ segment: Phrase.Segment, phoneme: Phoneme, score: Score, pitches: [Float], phraseStart: Double,
          pitchStart: Int, timeAxis: TimeAxis, wavtool: Renderer.Wavtool) {
+        flags = Flags(score: score, note: phoneme.settings)
         // The envelope truncates the skip, while placement rounds it.
         let skip = segment.skip * 44100 / 1000
         let position = Int((segment.position * 44100 / 1000).roundedToEven)
@@ -98,8 +132,10 @@ struct ClassicItem: Hashable, Sendable {
         }
         let voiced = Double(features.f0.count { $0 > 40 }) / Double(features.count)
         let voice = Worldline.Voice(gender: .init(repeating: 0.5 + Double(segment.gender) * 0.005, count: features.count),
-                                   breathiness: .init(repeating: 0.5, count: features.count))
-        let audio = Worldline.synthesize(features, voice: voice)
+                                   breathiness: .init(repeating: 0.5 + Double(flags.breathiness) * 0.005, count: features.count))
+        let audio = Worldline.synthesize(features, voice: voice,
+                                         tension: 0.5 + Double(flags.tension) * 0.005,
+                                         voicing: Double(flags.voicing) * 0.01)
         let first = min(audio.count, Int(startMs * 44100 / 1000))
         let end = min(audio.count, first + Int(segment.stretchedLength * 44100 / 1000))
         let output = audio[first..<end]
