@@ -1,4 +1,5 @@
 import AutauCore
+import AutauOnnx
 import AutauTestKit
 import Foundation
 
@@ -13,6 +14,22 @@ if let index = arguments.firstIndex(of: "--aliases") {
     arguments.remove(at: index)
     phonemizer = LyricPhonemizer()
 }
+var separator: HarmonicSeparator?
+if let index = arguments.firstIndex(of: "--r11"), index + 1 < arguments.count {
+    let folder = URL(fileURLWithPath: arguments[index + 1])
+    arguments.removeSubrange(index...index + 1)
+    #if canImport(Darwin)
+    let library = "libonnxruntime.dylib"
+    #else
+    let library = "libonnxruntime.so"
+    #endif
+    do {
+        separator = HarmonicSeparator(network: try OnnxNetwork(library: folder.appendingPathComponent(library),
+                                                               model: folder.appendingPathComponent("model.onnx")))
+    } catch {
+        fail("\(error)")
+    }
+}
 switch (arguments.first, arguments.count) {
 case ("render", 4):
     let paths = arguments.dropFirst().map { URL(fileURLWithPath: $0) }
@@ -20,9 +37,15 @@ case ("render", 4):
         let clock = ContinuousClock()
         let start = clock.now
         let voicebank = try Voicebank(directory: paths[0])
-        let score = try SongFile.load(contentsOf: paths[1])[0]
-        let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer).render(score)
-        try WaveFile(samples: audio).data().write(to: paths[2])
+        let song = try SongFile.load(contentsOf: paths[1])
+        let score = song.parts[0]
+        let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer, separator: separator).render(score)
+        let (file, reduction) = WaveFile(samples: audio).withoutClipping()
+        try file.data().write(to: paths[2])
+        if reduction > 0 { print("turned down by \(String(format: "%.1f", reduction)) dB to avoid clipping") }
+        for omission in SongFile.Omission.allCases where song.omissions.contains(omission) {
+            FileHandle.standardError.write(Data("left out: \(omission)\n".utf8))
+        }
         for problem in problems {
             FileHandle.standardError.write(Data("note \(problem.noteIndex) (\(score.notes[problem.noteIndex].lyric)): \(problem.kind)\n".utf8))
         }
@@ -49,8 +72,9 @@ case ("make-test-data", 2):
     }
 default:
     fail("""
-        usage: autau-cli render [--aliases] <voicebank folder> <file.ust|file.mid> <output.wav>
+        usage: autau-cli render [--aliases] [--r11 <folder>] <voicebank folder> <file.ust|file.mid> <output.wav>
                    --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
+                   --r11: use WORLDLINE-R1.1, with what tools/fetch-hnsep.sh put into the folder
                autau-cli make-test-data <folder>
                    write synthetic voicebanks and songs
         """, code: 2)

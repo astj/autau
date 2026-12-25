@@ -39,6 +39,12 @@ struct PianoRollLayout: Equatable {
         return (CGFloat(Self.tones.upperBound) - pitch + 0.5) * rowHeight
     }
 
+    /// The other way round, within the tones there are.
+    func pitch(atY y: CGFloat) -> Float {
+        let highest = CGFloat(Self.tones.upperBound)
+        return Float(min(max(highest + 0.5 - y / rowHeight, CGFloat(Self.tones.lowerBound)), highest))
+    }
+
     func tone(atY y: CGFloat) -> Int {
         let row = min(max((y / rowHeight).rounded(.down), 0), CGFloat(Self.tones.count - 1))
         return Self.tones.upperBound - Int(row)

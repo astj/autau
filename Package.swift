@@ -14,11 +14,12 @@ let package = Package(
         .library(name: "AutauEditor", targets: ["AutauEditor"]),
         .library(name: "AutauTestKit", targets: ["AutauTestKit"]),
         .library(name: "CRenderKernel", targets: ["CRenderKernel"]),
+        .library(name: "AutauUnit", targets: ["AutauUnit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
         // The synthesis engine of OpenUtau.
-        .package(url: "https://github.com/astj/worldline-kit", revision: "79a8d18ba7974531333b07b8442d55bd841f1b82"),
+        .package(url: "https://github.com/astj/worldline-kit", revision: "e6fd8b5073da0efa430d81d2dc4e6ec4f0559a00"),
     ],
     targets: [
         // What runs on the audio thread.
@@ -38,10 +39,17 @@ let package = Package(
         ),
         .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
         .target(name: "AutauPlugin", dependencies: ["AutauEditor", "CAppleAudio", "CAudioUnit"]),
-        .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauTestKit"]),
+        // The Audio Unit of version 3, for an app extension; see app/. Empty where there is no Mac or iPad.
+        .target(name: "CAudioUnitV3", dependencies: ["CRenderKernel"]),
+        .target(name: "AutauUnit", dependencies: ["AutauCore", "AutauEditor", "CAudioUnitV3", "CRenderKernel"]),
+        .testTarget(name: "AutauUnitTests", dependencies: ["AutauCore", "AutauEditor", "AutauTestKit", "AutauUnit"]),
+        // The network of WORLDLINE-R1.1. Not part of the Audio Unit, and ONNX Runtime itself is not included.
+        .target(name: "COnnxRuntime", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
+        .target(name: "AutauOnnx", dependencies: ["AutauCore", "COnnxRuntime"]),
+        .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauOnnx", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.
         .target(name: "AutauTestKit", dependencies: ["AutauCore"]),
-        .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),
+        .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauOnnx", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),
         // Stands in for a host.
         .target(name: "CAudioUnitHost", dependencies: ["CAppleAudio"]),
         .testTarget(name: "AutauPluginTests", dependencies: ["AutauEditor", "AutauPlugin", "AutauTestKit", "CAudioUnit", "CAudioUnitHost"]),

@@ -1,13 +1,14 @@
 // Ported from OpenUtau (MIT, Copyright (c) 2014 StAkira): Render/RenderPhrase.cs, Pipeline/PhraseSource.cs
 import Foundation
 
-/// The pitch line of a run of notes: steps, vibrato and pitch bends.
+/// The pitch line of a run of notes: steps, vibrato, pitch bends and what was drawn.
 enum PitchCurve {
     /// Ticks between two samples.
     static let interval = 5
 
     /// In cents, from the tick `start` on. `indices` are the notes of a phrase and those right next to it.
-    static func sample(_ notes: [NoteLayout], indices: [Int], start: Int, count: Int, timeAxis: TimeAxis) -> [Float] {
+    static func sample(_ notes: [NoteLayout], indices: [Int], start: Int, count: Int, timeAxis: TimeAxis,
+                       deviation: PitchDeviation) -> [Float] {
         var pitches = [Float](repeating: 0, count: count)
         var index = 0
         for i in indices {
@@ -27,6 +28,11 @@ enum PitchCurve {
         for i in indices {
             addBends(of: notes[i], previous: i > 0 ? notes[i - 1] : nil, isFirst: i == indices[0],
                      to: &pitches, start: start, timeAxis: timeAxis)
+        }
+        if !deviation.isEmpty {
+            for (i, cents) in deviation.values(from: start, count: count).enumerated() {
+                pitches[i] += Float(cents)
+            }
         }
         return pitches
     }

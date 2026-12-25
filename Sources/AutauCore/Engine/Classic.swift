@@ -13,7 +13,7 @@ struct ClassicItem: Hashable, Sendable {
     private let offset: Int
     private let head: PhaseWindow?
     private let tail: PhaseWindow?
-    var engine: Renderer.Engine { head == nil ? .classic : .classic(wavtool: .convergence) }
+    var wavtool: Renderer.Wavtool { head == nil ? .simple : .convergence }
 
     fileprivate struct Flags: Hashable, Sendable {
         let tension, breathiness, voicing: Int
@@ -80,7 +80,7 @@ struct ClassicItem: Hashable, Sendable {
             tail = nil
         }
 
-        let frameMs = Worldline.frameMs
+        let frameMs = Worldline.r.frameMs
         let offsetFraction = segment.offset - floor(segment.offset / frameMs) * frameMs
         let start = Double(Self.padding) * frameMs + offsetFraction
         startMs = start
@@ -132,8 +132,9 @@ struct ClassicItem: Hashable, Sendable {
         }
         let voiced = Double(features.f0.count { $0 > 40 }) / Double(features.count)
         let voice = Worldline.Voice(gender: .init(repeating: 0.5 + Double(segment.gender) * 0.005, count: features.count),
-                                   breathiness: .init(repeating: 0.5 + Double(flags.breathiness) * 0.005, count: features.count))
-        let audio = Worldline.synthesize(features, voice: voice,
+                                   breathiness: .init(repeating: 0.5 + Double(flags.breathiness) * 0.005, count: features.count),
+                                   stretch: [])
+        let audio = Worldline.r.synthesize(features, voice: voice,
                                          tension: 0.5 + Double(flags.tension) * 0.005,
                                          voicing: Double(flags.voicing) * 0.01)
         let first = min(audio.count, Int(startMs * 44100 / 1000))

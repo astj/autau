@@ -1,3 +1,4 @@
+import AutauOnnx
 import AutauTestKit
 import Foundation
 import Testing
@@ -29,6 +30,8 @@ struct ReferenceDump: Decodable {
     }
     struct PhraseDump: Decodable {
         var positionMs: Double, durationMs: Double, leadingMs: Double
+        /// Only with WORLDLINE-R1.1 in use here.
+        var seed: String?
         var pitches: [Float], levels: [Double], phones: [PhoneDump], samples: String, offset: Int
     }
     var tempos: [Tempo], notes: [NoteDump], phonemes: [PhonemeDump], otos: [OtoDump], subbanks: [SubbankDump], bank: BankDump
@@ -37,6 +40,9 @@ struct ReferenceDump: Decodable {
 
 /// A folder made by tools/reference/run.sh, for comparing audio sample by sample and with more songs.
 private let referenceRoot = ProcessInfo.processInfo.environment["AUTAU_REFERENCE"].map { URL(fileURLWithPath: $0) }
+
+/// What tools/fetch-hnsep.sh made, for comparing WORLDLINE-R1.1 too. The folder of run.sh then has to have it as well.
+private let hnsepRoot = ProcessInfo.processInfo.environment["AUTAU_HNSEP"].map { URL(fileURLWithPath: $0) }
 
 /// The synthetic voicebank and its songs.
 enum TestData {
@@ -63,15 +69,35 @@ enum TestData {
 struct ReferenceTests {
     static let songs = SampleSongs.all.map(\.name) + (referenceRoot == nil ? [] : SampleSongs.random.map(\.name))
 
+    /// With WORLDLINE-R1.1. Songs share them, since separating the voicebank takes far longer than the rest.
+    private static let r11Renderers = separator.map { separator in
+        Dictionary(uniqueKeysWithValues: TestData.voicebanks.map { voicebank in
+            (voicebank.key, [true, false].map { isJapanese in
+                Renderer(voicebank: voicebank.value, phonemizer: isJapanese ? JapanesePhonemizer() : LyricPhonemizer(), separator: separator)
+            })
+        })
+    }
+
+    /// OpenUtau separates whole files.
+    private static let separator = hnsepRoot.map { folder in
+        let library = ["libonnxruntime.so", "libonnxruntime.dylib"].map(folder.appendingPathComponent)
+            .first { FileManager.default.fileExists(atPath: $0.path) }!
+        return HarmonicSeparator(network: try! OnnxNetwork(library: library, model: folder.appendingPathComponent("model.onnx")),
+                                 longestPiece: .max)
+    }
+
     /// With the voicebank and phonemizer the song is for.
-    func renderer(for name: String, engine: Renderer.Engine = .worldlineR) -> Renderer {
+    func renderer(for name: String, engine: Renderer.Engine = .worldlineR, withR11: Bool = false) -> Renderer {
         let song = (SampleSongs.all + SampleSongs.random).first { $0.name == name }!
+        if withR11 {
+            return Self.r11Renderers![song.voicebank]![song.isJapanese ? 0 : 1]
+        }
         return Renderer(voicebank: TestData.voicebanks[song.voicebank]!,
                         phonemizer: song.isJapanese ? JapanesePhonemizer() : LyricPhonemizer(), engine: engine)
     }
 
-    func load(_ song: String) throws -> (Score, ReferenceDump) {
-        let dump = try referenceRoot?.appendingPathComponent("ref/\(song)/dump.json")
+    func load(_ song: String, from folder: String = "ref") throws -> (Score, ReferenceDump) {
+        let dump = try referenceRoot?.appendingPathComponent("\(folder)/\(song)/dump.json")
             ?? #require(Bundle.module.url(forResource: song, withExtension: "json", subdirectory: "Reference"))
         return (try UST.load(contentsOf: TestData.directory.appendingPathComponent(song + ".ust")),
                 try JSONDecoder().decode(ReferenceDump.self, from: Data(contentsOf: dump)))
@@ -113,7 +139,9 @@ struct ReferenceTests {
             #expect(item.pitchPoints == points)
             let vibrato = item.note.vibrato
             #expect([vibrato.length, vibrato.period, vibrato.depth, vibrato.fadeIn, vibrato.fadeOut, vibrato.shift, vibrato.drift] == other.vibrato)
-            #expect(item.note.expressions == Dictionary(uniqueKeysWithValues: other.expressions.map { (expressions[$0.abbr]!, $0.value) }))
+            // The usual breath is another one there, so ours can be left out where theirs is not.
+            let expected = Dictionary(uniqueKeysWithValues: other.expressions.map { (expressions[$0.abbr]!, $0.value) })
+            #expect(item.note.expressions == expected.filter { $0.key != .breath || $0.value != NoteExpression.breath.defaultValue })
         }
     }
 
@@ -158,17 +186,24 @@ struct ReferenceTests {
     }
 
     @Test(arguments: songs) func audioMatches(_ song: String) throws {
-        var (score, dump) = try load(song)
+        try compareAudio(song, renderer: renderer(for: song), folder: "ref")
+    }
+
+    @Test(.enabled(if: referenceRoot != nil && hnsepRoot != nil), arguments: songs) func audioMatchesWithR11(_ song: String) throws {
+        try compareAudio(song, renderer: renderer(for: song, withR11: true), folder: "ref11")
+    }
+
+    private func compareAudio(_ song: String, renderer: Renderer, folder: String) throws {
+        var (score, dump) = try load(song, from: folder)
         // OpenUtau's WORLDLINE-R leaves these out.
         for expression in [NoteExpression.gender, .breath, .modulation] {
             score.defaultExpressions[expression] = nil
             for i in score.notes.indices { score.notes[i].expressions[expression] = nil }
         }
-        let renderer = renderer(for: song)
         for (phrase, other) in zip(renderer.phrases(of: score).phrases, dump.phrases) {
-            let rendered = try renderer.render(phrase)
+            let rendered = try renderer.render(phrase, seed: other.seed.flatMap { UInt64($0) } ?? 0)
             #expect(rendered.start == other.offset)
-            try compare(rendered.samples, levels: other.levels, path: "ref/\(song)/\(other.samples)")
+            try compare(rendered.samples, levels: other.levels, path: "\(folder)/\(song)/\(other.samples)")
         }
     }
 

@@ -48,6 +48,8 @@ struct DamagedFileTests {
         return data
     }()
 
+    private static let r11 = Renderer.Engine.worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8)))
+
     private func problems(oto: String = oto, ust: String = ust, wav: Data = wav, frq: Data? = nil,
                           engine: Renderer.Engine = .worldlineR) throws -> [RenderProblem] {
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -75,11 +77,13 @@ struct DamagedFileTests {
     @Test func undamaged() throws {
         #expect(try problems().isEmpty)
         #expect(try problems(frq: Self.frq).isEmpty)
+        #expect(try problems(engine: Self.r11).isEmpty)
+        #expect(try problems(frq: Self.frq, engine: Self.r11).isEmpty)
     }
 
-    @Test(arguments: [0, 1, 100, 440, 441, 442, 882, 1000]) func shortSamples(count: Int) throws {
+    @Test(arguments: [0, 1, 100, 219, 220, 221, 440, 441, 442, 882, 1000], [false, true]) func shortSamples(count: Int, withR11: Bool) throws {
         do {
-            _ = try problems(wav: WaveFile(samples: Array(Self.samples.prefix(count))).data())
+            _ = try problems(wav: WaveFile(samples: Array(Self.samples.prefix(count))).data(), engine: withR11 ? Self.r11 : .worldlineR)
         } catch let error as RenderError {
             #expect(error.underlying is AnalyzedSegment.Failure)
         }
@@ -108,11 +112,11 @@ struct DamagedFileTests {
     @Test(arguments: 0..<4) func anything(seed: Int) throws {
         var random = Random(state: UInt64(seed + 1))
         let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 40
-        for _ in 0..<count {
+        for i in 0..<count {
             let which = Int.random(in: 0..<4, using: &random)
             _ = try? problems(oto: which == 0 ? damage(Self.oto, &random) : Self.oto, ust: which == 1 ? damage(Self.ust, &random) : Self.ust,
                               wav: which == 2 ? damage(Self.wav, header: 44, &random) : Self.wav,
-                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil)
+                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: [.worldlineR, Self.r11, .classic(wavtool: .convergence)][i % 3])
         }
     }
 
@@ -121,6 +125,20 @@ struct DamagedFileTests {
         for _ in 0..<2000 {
             for score in (try? MIDIFile.parse(damage(MIDITests.song, header: 30, &random))) ?? [] {
                 #expect(score.notes.allSatisfy { $0.duration > 0 })
+            }
+        }
+    }
+
+    @Test func damagedUSTX() {
+        var random = Random(state: 3)
+        let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 40
+        let renderer = Renderer(voicebank: TestData.voicebank)
+        for i in 0..<count * 50 {
+            let data = i % 2 == 0 ? Data(damage(USTXTests.sample, &random).utf8) : damage(Data(USTXTests.sample.utf8), header: 200, &random)
+            for score in (try? USTX.parse(data))?.parts ?? [] {
+                #expect((try? JSONEncoder().encode(score)) != nil)
+                #expect(score.notes.allSatisfy { $0.pitchPoints.count > 1 })
+                _ = renderer.phrases(of: score)
             }
         }
     }

@@ -26,6 +26,7 @@ public struct EditorView: View {
     @State private var isPicking = false
     @State private var picker = Picker.song
     @State private var isShowingSettings = false
+    @State private var size = CGSize.zero
 
     public init(model: EditorModel, actions: EditorActions = EditorActions()) {
         self.model = model
@@ -34,19 +35,31 @@ public struct EditorView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            toolbar
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-            Divider()
-            EditorTools(model: model, isTyping: isShowingSettings)
+            // The same views in either, so that what they have open stays when the keyboard makes it low.
+            (isLow ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))) {
+                toolbar
+                    .labelStyle(ToolbarLabelStyle(isIconOnly: isLow))
+                    .fixedSize(horizontal: isLow, vertical: false)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, isLow ? 4 : 8)
+                Divider().frame(maxHeight: isLow ? 36 : nil)
+                EditorTools(model: model, isTyping: isShowingSettings)
+            }
             Divider()
             PianoRollView(model: model, layout: $layout)
-                .overlay { if model.document.score.notes.isEmpty, model.settings.tool != .draw { emptySong } }
+                .overlay {
+                    if let unread = model.status.unread {
+                        unreadSong(unread)
+                    } else if model.document.score.notes.isEmpty, model.settings.tool != .draw {
+                        emptySong
+                    }
+                }
             Divider()
             statusBar
                 .padding(.horizontal, 12)
-                .padding(.vertical, 5)
+                .padding(.vertical, isLow ? 2 : 5)
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         #if os(macOS)
         // On an iPad the keyboard leaves less.
         .frame(minWidth: 560, minHeight: 360)
@@ -67,10 +80,13 @@ public struct EditorView: View {
         }
     }
 
+    /// In a low part of a host's window, where two rows of tools would leave little for the notes.
+    private var isLow: Bool { size.height < 380 && size.width >= 760 }
+
     private var pickedTypes: [UTType] {
         switch picker {
         case .voicebank: [.folder]
-        case .song: SongFile.extensions.compactMap { UTType(filenameExtension: $0) }
+        case .song: EditorModel.songTypes
         }
     }
 
@@ -131,33 +147,57 @@ public struct EditorView: View {
         VStack(spacing: 10) {
             Text("曲がありません").font(.headline)
             Button("ペンツールで書く") { model.settings.tool = .draw }
-            Button("UST / MIDI を開く…") { pick(.song) }
+            Button("UST / USTX / MIDI を開く…") { pick(.song) }
         }
         .padding(20)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Leaves touches to the piano roll, where a new song may be begun.
+    private func unreadSong(_ unread: Instrument.UnreadState) -> some View {
+        VStack(spacing: 8) {
+            Label("保存されていた曲を開けません", systemImage: "exclamationmark.triangle").font(.headline)
+            Text(unread.isTooNew ? "新しい版の autau で保存された曲です。autau を更新してから開き直してください。" : "データが壊れているようです。")
+            Text("このまま保存しても、元のデータは残ります。ここで曲や音源を変えると、元のデータは新しい内容に置き換わります。")
+                .foregroundColor(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .padding(16)
+        .frame(maxWidth: 440)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(8)
+        .allowsHitTesting(false)
     }
 
     private var statusBar: some View {
         HStack(spacing: 14) {
             if model.player == nil {
                 Text(model.status.isPlaying ? "再生中" : "停止中")
+                if model.status.isPositionMissing {
+                    Text("DAW から再生位置が届かないため、鳴らせません。").foregroundColor(.orange)
+                }
             }
             TimelineView(.animation(minimumInterval: 0.1, paused: !model.status.isPlaying && model.player != nil)) { _ in
                 Text(Self.time(model.playhead)).monospacedDigit()
             }
-            if model.status.isVoicebankMissing {
+            if model.status.unread != nil {
+                Text("保存されていた曲を開けません").foregroundColor(.orange)
+            } else if model.status.isVoicebankMissing {
                 Text("音源を選ぶと鳴らせます")
             } else if model.status.finishedCount < model.status.phraseCount {
                 ProgressView(value: Double(model.status.finishedCount), total: Double(model.status.phraseCount)).frame(width: 80)
                 Text("合成中 \(model.status.finishedCount) / \(model.status.phraseCount) フレーズ").monospacedDigit()
             } else {
                 Text("合成済み \(model.status.phraseCount) フレーズ").monospacedDigit()
+                if model.player == nil, !model.status.isPlaying, !model.status.isPositionMissing, model.status.phraseCount > 0 {
+                    Text("DAW を再生すると歌います（鍵盤や MIDI では鳴りません）")
+                }
             }
             if !model.status.problems.isEmpty {
                 Label("歌えない音 \(model.status.problems.count)", systemImage: "exclamationmark.triangle").foregroundColor(.orange)
             }
             if model.status.isTempoWrong {
-                Text("Logic と曲のテンポが違うため、位置がずれます。").foregroundColor(.orange)
+                Text("DAW と曲のテンポが違うため、位置がずれます。").foregroundColor(.orange)
             }
             if let error = model.status.error {
                 Text(error).foregroundColor(.red)
@@ -175,6 +215,17 @@ public struct EditorView: View {
         guard seconds.isFinite, abs(seconds) < 1e6 else { return "–" }
         let tenths = Int((abs(seconds) * 10).rounded(.down))
         return String(format: "%@%d:%02d.%d", seconds <= -0.1 ? "-" : "", tenths / 600, tenths / 10 % 60, tenths % 10)
+    }
+}
+
+private struct ToolbarLabelStyle: LabelStyle {
+    var isIconOnly: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon
+            if !isIconOnly { configuration.title }
+        }
     }
 }
 

@@ -1,0 +1,172 @@
+import AutauTestKit
+import Foundation
+import Testing
+@testable import AutauCore
+
+/// Stands in for the network of hnsep: the same mask everywhere.
+final class EvenMask: SeparationNetwork, @unchecked Sendable {
+    let real: Float
+    let imaginary: Float
+    private let lock = NSLock()
+    private var frames: [Int] = []
+    private var isRunning = false
+    /// How many frames it was given each time.
+    var lengths: [Int] { lock.withLock { frames } }
+
+    init(real: Float, imaginary: Float = 0) {
+        self.real = real
+        self.imaginary = imaginary
+    }
+
+    func mask(for spectrum: [Float], frames: Int) throws -> [Float] {
+        lock.withLock {
+            #expect(!isRunning, "one at a time")
+            isRunning = true
+            self.frames.append(frames)
+        }
+        defer { lock.withLock { isRunning = false } }
+        #expect(spectrum.count == 2 * HarmonicSeparator.bins * frames && frames % 32 == 0)
+        let half = [Float](repeating: real, count: spectrum.count / 2)
+        return half + [Float](repeating: imaginary, count: spectrum.count / 2)
+    }
+}
+
+private struct BrokenNetwork: SeparationNetwork {
+    var result: [Float]
+    func mask(for spectrum: [Float], frames: Int) throws -> [Float] { result.isEmpty ? spectrum.map { _ in .nan } : result }
+}
+
+struct SeparationTests {
+    private static let voice = (0..<400_000).map { (i: Int) -> Float in
+        let tone: Double = 0.3 * sin(2 * .pi * 220 * Double(i) / 44100)
+        let noise: Double = 0.1 * sin(Double(i * i % 1009))
+        return Float(tone + noise)
+    }
+
+    private func difference(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).map { abs($0 - $1) }.max() ?? 0 }
+
+    @Test func transform() {
+        let transform = FourierTransform(count: 16)
+        let real = (0..<16).map { Double($0 * $0 % 7) }, imaginary = (0..<16).map { Double($0 * 5 % 11) }
+        var (re, im) = (real, imaginary)
+        transform.forward(&re, &im)
+        for k in 0..<16 {
+            var sum = (0.0, 0.0)
+            for i in 0..<16 {
+                let angle: Double = 2 * .pi * Double(i * k) / 16
+                let (c, s) = (cos(angle), sin(angle))
+                sum.0 += real[i] * c + imaginary[i] * s
+                sum.1 += imaginary[i] * c - real[i] * s
+            }
+            #expect(abs(re[k] - sum.0) < 1e-9 && abs(im[k] - sum.1) < 1e-9)
+        }
+        transform.inverse(&re, &im)
+        #expect(zip(re + im, real + imaginary).allSatisfy { abs($0 - $1) < 1e-12 })
+    }
+
+    /// Around where another frame, another step of the network and another piece begin.
+    @Test(arguments: [0, 1, 511, 512, 513, 15871, 15872, 15873, 16384, 278_015, 278_016, 278_017, 300_000, 400_000])
+    func lengthStays(count: Int) throws {
+        let samples = Array(Self.voice.prefix(count))
+        let network = EvenMask(real: 1)
+        let result = try HarmonicSeparator(network: network).harmonic(of: samples)
+        #expect(result.count == count)
+        #expect(difference(result, samples) < 1e-6)
+        #expect(network.lengths.allSatisfy { $0 <= 544 })
+    }
+
+    @Test func maskIsComplex() throws {
+        let samples = Array(Self.voice.prefix(50_000))
+        let half = try HarmonicSeparator(network: EvenMask(real: 0.5)).harmonic(of: samples)
+        #expect(difference(half, samples.map { $0 / 2 }) < 1e-6)
+        // A quarter turn, which takes a sine to a cosine.
+        let sine = (0..<50_000).map { Float(sin(2 * .pi * 441 * Double($0) / 44100)) }
+        let turned = try HarmonicSeparator(network: EvenMask(real: 0, imaginary: 1)).harmonic(of: sine)
+        for i in 10_000..<40_000 { #expect(abs(turned[i] - Float(cos(2 * .pi * 441 * Double(i) / 44100))) < 1e-3) }
+    }
+
+    @Test func brokenNetworks() {
+        for result: [Float] in [[], [1, 2, 3]] {
+            #expect(throws: HarmonicSeparator.Failure.badMask) {
+                try HarmonicSeparator(network: BrokenNetwork(result: result)).harmonic(of: [0, 1, 0])
+            }
+        }
+    }
+}
+
+/// WORLDLINE-R1.1 without its network. ReferenceTests compares the real thing.
+struct R11Tests {
+    private let score = Score(notes: [Note(position: 960, duration: 480, tone: 57, lyric: "さ"), Note(position: 1440, duration: 480, tone: 60, lyric: "あ")])
+    private let voicebank = TestData.voicebank
+
+    private func power(_ samples: [Float]) -> Double { samples.reduce(0) { $0 + Double($1) * Double($1) } / Double(samples.count) }
+
+    @Test func soundsLikeR() throws {
+        let r = try Renderer(voicebank: voicebank).render(score).audio
+        for share: Float in [1, 0.9] {
+            let r11 = try Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: share))).render(score).audio
+            #expect(r11 != r)
+            #expect(abs(r11.count - r.count) < 1000)
+            #expect(abs(10 * log10(power(r11) / power(r))) < 3)
+        }
+    }
+
+    @Test func rendersTheSameEachTime() throws {
+        let first = try Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 0.8))).render(score).audio
+        let second = try Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 0.8))).render(score).audio
+        #expect(first == second)
+    }
+
+    @Test func separatesEachFileOnce() throws {
+        /// How many pieces went through the network for that many phrases with one file, rendered at the same time.
+        func pieces(phrases: Int) throws -> Int {
+            let network = EvenMask(real: 0.8)
+            let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: network))
+            let score = Score(notes: (0..<phrases).map { Note(position: $0 * 960, duration: 480, tone: 57, lyric: "あ") })
+            #expect(renderer.phrases(of: score).phrases.count == phrases)
+            _ = try renderer.render(score)
+            return network.lengths.count
+        }
+        let once = try pieces(phrases: 1)
+        #expect(once > 0)
+        #expect(try pieces(phrases: 8) == once)
+    }
+
+    @Test func voiceParametersWork() throws {
+        let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 0.8)))
+        let usual = try renderer.render(score).audio
+        for expression in [NoteExpression.gender, .breath, .modulation] {
+            var other = score
+            other.defaultExpressions[expression] = 80
+            let audio = try renderer.render(other).audio
+            #expect(audio != usual && audio.allSatisfy { $0.isFinite && abs($0) < 2 })
+        }
+    }
+
+    /// The same number in every process, or a song would sound a little different each time it is opened.
+    @Test func seedsStay() throws {
+        let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 1)))
+        func seed(_ score: Score) throws -> UInt64 { try #require(renderer.phrases(of: score).phrases.first).seed }
+        #expect(try seed(score) == 8_370_531_816_828_501_824)
+        var later = score
+        for i in later.notes.indices { later.notes[i].position += 1920 }
+        #expect(try seed(later) == seed(score))
+        var phrase = try #require(renderer.phrases(of: score).phrases.first)
+        phrase.segments[1].position = 234.375
+        let there = phrase.seed
+        for position in [234.375 + 1e-10, 234.375 - 1e-10] {
+            phrase.segments[1].position = position
+            #expect(phrase.seed == there)
+        }
+        var other = score
+        other.notes[1].tone += 1
+        #expect(try seed(other) != seed(score))
+    }
+
+    @Test func longPhrasesAreLeftOut() {
+        let long = Score(notes: [Note(position: 0, duration: 480 * 2 * 180, tone: 57, lyric: "あ")])
+        #expect(Renderer(voicebank: voicebank).phrases(of: long).problems.isEmpty)
+        let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 1)))
+        #expect(renderer.phrases(of: long).problems == [RenderProblem(noteIndex: 0, kind: .tooLong)])
+    }
+}

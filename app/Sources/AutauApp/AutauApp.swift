@@ -1,11 +1,24 @@
 import AutauEditor
 import SwiftUI
 import UniformTypeIdentifiers
+#if PROBE
+import COnnxProbe
+#endif
 
 @main
 struct AutauApp: App {
     @StateObject private var workspace = Workspace()
     @Environment(\.scenePhase) private var phase
+
+    #if PROBE
+    init() {
+        guard CommandLine.arguments.contains("-probe") else { return }
+        // On the kind of thread that renders phrases, once the app is up.
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 10) {
+            exit(onnx_probe(Bundle.main.path(forResource: "model", ofType: "onnx") ?? ""))
+        }
+    }
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -59,7 +72,9 @@ private struct ContentView: View {
         .fileExporter(isPresented: Binding(get: { workspace.export != nil }, set: { if !$0 { workspace.export = nil } }),
                       document: workspace.export, contentType: .wav, defaultFilename: workspace.model.document.score.name) { result in
             switch result {
-            case .success(let url): workspace.model.message = "\(url.lastPathComponent) に書き出しました。"
+            case .success(let url):
+                let note = workspace.exportReduction > 0 ? String(format: "音が割れないよう、全体の音量を %.1f dB 下げてあります。", workspace.exportReduction) : ""
+                workspace.model.message = "\(url.lastPathComponent) に書き出しました。\(note)"
             case .failure(let error): workspace.error = error.localizedDescription
             }
         }

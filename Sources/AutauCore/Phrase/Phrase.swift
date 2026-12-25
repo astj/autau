@@ -40,7 +40,7 @@ public struct Phrase: Hashable, Sendable {
     public var startMs: Double
     public var lengthMs: Double
     var segments: [Segment]
-    /// Hz, per frame.
+    /// Hz, per frame of the engine the phrase is for.
     var f0: [Double]
 
     /// The phrase without its place in the song: what its samples depend on.
@@ -61,8 +61,26 @@ public struct Phrase: Hashable, Sendable {
         return sound
     }
 
-    /// Memory for a phrase grows with its length: about 1.6 MB for a second.
-    private static let maximumLengthMs = 10.0 * 60 * 1000
+    /// For the noise in the phrase: the same each time and wherever the phrase is, and another one for other phrases.
+    var seed: UInt64 {
+        // Hasher starts from another state in each process. This is FNV-1a.
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        func add(_ byte: UInt8) { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
+        // Moving a phrase changes the last digits, as in `sound`. Without them first, what is halfway between two steps
+        // always goes to the same one.
+        func add(_ value: Double) {
+            let value = Int(clamping: ((value * 1e6).rounded() / 1e4).rounded())
+            for shift in stride(from: 0, to: 64, by: 8) { add(UInt8(truncatingIfNeeded: value >> shift)) }
+        }
+        for segment in segments {
+            segment.alias.utf8.forEach(add)
+            add(segment.position)
+            add(segment.length)
+        }
+        f0.forEach(add)
+        return hash
+    }
+
     /// How far from the start of the song a phrase may be.
     private static let maximumDistanceMs = 3.0 * 60 * 60 * 1000
 
@@ -84,7 +102,7 @@ public struct Phrase: Hashable, Sendable {
         var start = 0
         for end in phonemes.indices.map({ $0 + 1 }) where end == phonemes.count || phonemes[end - 1].end != phonemes[end].position {
             let first = phonemes[start], last = phonemes[end - 1]
-            if last.endMs - first.positionMs + first.preutter <= maximumLengthMs, max(abs(first.positionMs), abs(last.endMs)) <= maximumDistanceMs {
+            if last.endMs - first.positionMs + first.preutter <= engine.worldline.longestPhraseMs, max(abs(first.positionMs), abs(last.endMs)) <= maximumDistanceMs {
                 phrases.append(Phrase(phonemes[start..<end], score: score, layout: layout, timeAxis: timeAxis, engine: engine))
             } else {
                 problems.append(RenderProblem(noteIndex: first.noteIndex, kind: .tooLong))
@@ -119,7 +137,8 @@ public struct Phrase: Hashable, Sendable {
         let leading = max(0, timeAxis.tick(atMilliseconds: first.positionMs) - timeAxis.tick(atMilliseconds: start))
         let pitchStart = first.position - leading
         let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
-                                        count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis)
+                                        count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis,
+                                        deviation: score.pitchDeviation)
         if case let .classic(wavtool) = engine {
             for (index, phoneme) in phonemes.enumerated() {
                 segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, score: score, pitches: pitches,
@@ -127,8 +146,9 @@ public struct Phrase: Hashable, Sendable {
                                                       wavtool: wavtool)
             }
         }
-        f0 = (0..<Int((lengthMs / Worldline.frameMs).rounded(.up))).map { frame in
-            let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * Worldline.frameMs) - pitchStart
+        let frameMs = engine.worldline.frameMs
+        f0 = (0..<Int((lengthMs / frameMs).rounded(.up))).map { frame in
+            let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * frameMs) - pitchStart
             let index = max(0, tick / PitchCurve.interval)
             return index < pitches.count ? min(MusicMath.toneToFrequency(Double(pitches[index]) * 0.01), Self.maximumFrequency) : 0
         }

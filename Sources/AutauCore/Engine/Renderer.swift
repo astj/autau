@@ -14,58 +14,75 @@ public final class Renderer: Sendable {
         case convergence
     }
 
-    public enum Engine: Sendable, Equatable {
+    /// How a phrase is made from the samples.
+    public enum Engine: Sendable {
         case worldlineR
+        case worldlineR11(HarmonicSeparator)
         /// OpenUtau Classic with the built-in worldline resampler.
         case classic(wavtool: Wavtool)
 
         public static var classic: Self { .classic(wavtool: .simple) }
+
+        /// The frames it works on.
+        var worldline: Worldline {
+            if case .worldlineR11 = self { .r11 } else { .r }
+        }
+
+        var separator: HarmonicSeparator? {
+            if case let .worldlineR11(separator) = self { separator } else { nil }
+        }
     }
 
-    public let engine: Engine
     public static let sampleRate = Worldline.sampleRate
 
     public let voicebank: Voicebank
     public let phonemizer: any Phonemizer
-    private let sources = SourceCache()
-    private let analyses = AnalysisCache(limit: 128 << 20)
-
-    // About three minutes of mono audio. Each renderer owns a single voicebank.
-    private let resamples = RenderCache<ClassicItem.ResampleKey, [Float]>(limit: 32 << 20) { key, samples in
-        key.pitchBytes + samples.count * MemoryLayout<Float>.stride
-    }
-
-    public convenience init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer()) {
-        self.init(voicebank: voicebank, phonemizer: phonemizer, engine: .worldlineR)
-    }
+    public let engine: Engine
+    /// Decoded samples with their pitch and harmonic part, which take longer to find than the rest of a segment.
+    private let sources = LimitedCache<URL, SourceSample>(limit: CacheLimit.bytes)
+    private let analyses = AnalysisCache(limit: CacheLimit.bytes)
+    /// What the resampler made of the notes. About three minutes of audio.
+    private let resamples = LimitedCache<ClassicItem.ResampleKey, [Float]>(limit: 32 << 20)
 
     public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), engine: Engine) {
-        self.engine = engine
         self.voicebank = voicebank
         self.phonemizer = phonemizer
+        self.engine = engine
+    }
+
+    /// - Parameter separator: makes it WORLDLINE-R1.1 instead of WORLDLINE-R.
+    public convenience init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), separator: HarmonicSeparator? = nil) {
+        self.init(voicebank: voicebank, phonemizer: phonemizer, engine: separator.map { .worldlineR11($0) } ?? .worldlineR)
     }
 
     public func phrases(of score: Score) -> (phrases: [Phrase], problems: [RenderProblem]) {
         Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer, engine: engine)
     }
 
-    /// Use a phrase built by this engine. Errors identify the sample that could not be rendered.
+    /// Takes a phrase that was built for the same engine. Fails when a sample cannot be read or its oto entry leaves
+    /// nothing of it.
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
+        try render(phrase, seed: phrase.seed)
+    }
+
+    /// - Parameter seed: of the noise that WORLDLINE-R1.1 makes.
+    func render(_ phrase: Phrase, seed: UInt64) throws -> RenderedPhrase {
         let samples: [Float]
         switch engine {
-        case .worldlineR:
+        case .worldlineR, .worldlineR11:
             let segments = try phrase.segments.map { segment in
-                try withSource(segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
+                try withSource(of: segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
             }
-            let (features, voice) = Worldline.blend(segments, f0: phrase.f0)
-            samples = Worldline.synthesize(features, voice: voice)
-        case .classic:
+            let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
+            samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
+        case let .classic(wavtool):
             var output: [Float] = []
             var alignment = PhaseAlignment()
             for segment in phrase.segments {
-                guard let item = segment.classic, item.engine == engine else { throw Failure.incompatiblePhrase }
-                let audio = try resamples.value(for: item.resampleKey(for: segment)) {
-                    try withSource(segment) { try item.resample(segment, source: $0, cache: analyses) }
+                guard let item = segment.classic, item.wavtool == wavtool else { throw Failure.incompatiblePhrase }
+                let key = item.resampleKey(for: segment)
+                let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.size }) {
+                    try withSource(of: segment) { try item.resample(segment, source: $0, cache: analyses) }
                 }
                 item.mix(audio, alignment: &alignment, into: &output)
             }
@@ -76,9 +93,11 @@ public final class Renderer: Sendable {
 
     private enum Failure: Error { case incompatiblePhrase }
 
-    private func withSource<T>(_ segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {
+    private func withSource<T>(of segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {
         do {
-            return try body(sources.sample(at: segment.file))
+            return try body(sources.value(for: segment.file, bytes: \.bytes) {
+                try SourceSample(contentsOf: segment.file, separator: engine.separator)
+            })
         } catch {
             throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
         }
@@ -112,22 +131,6 @@ public struct RenderError: Error, CustomStringConvertible {
     public var underlying: any Error
 
     public var description: String { "\(alias) (\(file.lastPathComponent)): \(underlying)" }
-}
-
-/// Decoded samples and their pitch, which takes longer to find than the rest of a segment.
-private final class SourceCache: @unchecked Sendable {
-    private let lock = NSLock()
-    private var samples: [URL: SourceSample] = [:]
-
-    func sample(at file: URL) throws -> SourceSample {
-        if let sample = lock.withLock({ samples[file] }) {
-            return sample
-        }
-        // Two threads may both load a file the first time; the results are the same.
-        let sample = try SourceSample(contentsOf: file)
-        lock.withLock { samples[file] = sample }
-        return sample
-    }
 }
 
 private final class ResultBox: @unchecked Sendable {

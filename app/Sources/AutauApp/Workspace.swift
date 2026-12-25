@@ -21,10 +21,14 @@ final class Workspace: ObservableObject {
     @Published private(set) var activity: String?
     @Published var error: String?
     @Published var export: WaveDocument?
+    /// By how many decibels the exported song was turned down.
+    private(set) var exportReduction = 0.0
     /// The file of the song; nil for a sample, which is not kept.
     @Published private(set) var current: URL?
 
     private let instrument = Instrument()
+    /// For the Audio Unit.
+    private let shared = SharedLibrary()
     private var saved: Instrument.Document?
     private var saving: AnyCancellable?
     /// Goes up with each song that is opened.
@@ -47,6 +51,15 @@ final class Workspace: ObservableObject {
     func refresh() {
         songs = library?.listSongs() ?? []
         voicebanks = library?.listVoicebanks() ?? []
+        share()
+    }
+
+    private func share(voicebanks: Bool = true) {
+        guard let library, let shared else { return }
+        shared.update(from: library, voicebanks: voicebanks) { [weak self] error in
+            guard let error else { return }
+            Task { @MainActor in self?.model.message = "プラグインに曲と音源を渡せません: \(error.localizedDescription)" }
+        }
     }
 
     /// What comes next may show something of its own, which has to wait until the sheet is gone.
@@ -140,6 +153,7 @@ final class Workspace: ObservableObject {
         attempt("保存できません") {
             try library.save(document, to: current)
             saved = document
+            share(voicebanks: false)
         }
         return saved == document
     }
@@ -222,10 +236,11 @@ final class Workspace: ObservableObject {
             let session = instrument.session
             let instrument = instrument
             let document = instrument.document
-            let (mixdown, data) = await Task.detached {
+            let (mixdown, data, reduction) = await Task.detached {
                 instrument.waitUntilFinished()
                 let mixdown = session.mixdown()
-                return (mixdown, mixdown.audio.data())
+                let (file, reduction) = mixdown.audio.withoutClipping()
+                return (mixdown, file.data(), reduction)
             }.value
             activity = nil
             if !mixdown.isFinished || mixdown.score != document.score || instrument.document.voicebankPath != document.voicebankPath {
@@ -235,6 +250,7 @@ final class Workspace: ObservableObject {
             } else if mixdown.audio.samples.isEmpty {
                 error = "歌える音がないため、書き出していません。音源と歌詞を確かめてください。"
             } else {
+                exportReduction = reduction
                 closeSheet { self.export = WaveDocument(data: data) }
             }
             installNext()
@@ -278,7 +294,7 @@ final class Workspace: ObservableObject {
             var document = Instrument.Document()
             document.voicebankPath = voicebank.path
             document.usesLyricsAsAliases = !song.isJapanese
-            document.score = try SongFile.load(contentsOf: file)[0]
+            document.score = try SongFile.load(contentsOf: file).parts[0]
             model.open(document)
         } catch {
             self.error = "\(error)"

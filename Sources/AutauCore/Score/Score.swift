@@ -10,14 +10,27 @@ public struct Score: Codable, Hashable, Sendable {
     public var defaultExpressions: [NoteExpression: Float]
     /// The voicebank a UST names. Informational; the caller picks the voicebank.
     public var voiceDirectory: String?
+    public var pitchDeviation: PitchDeviation
 
     public init(name: String = "", tempos: [TempoChange] = [.init(position: 0, bpm: 120)], notes: [Note] = [],
-                defaultExpressions: [NoteExpression: Float] = [:], voiceDirectory: String? = nil) {
+                defaultExpressions: [NoteExpression: Float] = [:], voiceDirectory: String? = nil, pitchDeviation: PitchDeviation = .init()) {
         self.name = name
         self.tempos = tempos
         self.notes = notes
         self.defaultExpressions = defaultExpressions
         self.voiceDirectory = voiceDirectory
+        self.pitchDeviation = pitchDeviation
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        tempos = try container.decode([TempoChange].self, forKey: .tempos)
+        notes = try container.decode([Note].self, forKey: .notes)
+        defaultExpressions = try container.decode([NoteExpression: Float].self, forKey: .defaultExpressions)
+        voiceDirectory = try container.decodeIfPresent(String.self, forKey: .voiceDirectory)
+        // Songs saved before it could be drawn have none.
+        pitchDeviation = try container.decodeIfPresent(PitchDeviation.self, forKey: .pitchDeviation) ?? PitchDeviation()
     }
 
     func value(_ expression: NoteExpression, of note: Note) -> Float {

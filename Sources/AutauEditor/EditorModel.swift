@@ -3,6 +3,7 @@ import AutauCore
 import CRenderKernel
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Plays the song where no host does.
 @MainActor
@@ -27,6 +28,9 @@ public final class EditorModel: ObservableObject {
         var isTempoWrong = false
         var canUndo = false
         var canRedo = false
+        var unread: Instrument.UnreadState?
+        /// The host plays but does not say where it is.
+        var isPositionMissing = false
     }
 
     public let instrument: Instrument
@@ -36,9 +40,12 @@ public final class EditorModel: ObservableObject {
     @Published public var message = ""
     /// Where playing starts, in seconds from the start of the song. Hosts have their own.
     @Published var cursor = 0.0
-    @Published var settings = EditorSettings()
+    @Published var settings = EditorSettings() {
+        didSet { if settings.tool != oldValue.tool { pitchPoint = nil } }
+    }
     /// Indices of notes in what `content` shows.
     @Published private(set) var selection: IndexSet = []
+    @Published private(set) var pitchPoint: PitchPointIndex?
     /// What a drag would do if it ended now.
     @Published private(set) var preview: EditorContent?
     /// The note whose lyric is being typed.
@@ -54,6 +61,10 @@ public final class EditorModel: ObservableObject {
     @Published var parts: [Score] = []
     /// Takes songs that are read from files, where they should not replace this one.
     public var openScore: ((Score) -> Void)?
+    /// What to do about a voicebank that is gone.
+    public var voicebankAdvice = ""
+    /// Asks whether the host leaves out where it plays.
+    public var isPositionMissing: (() -> Bool)?
     /// Goes up with each song that is opened here.
     @Published private(set) var openedSongs = 0
 
@@ -104,7 +115,9 @@ public final class EditorModel: ObservableObject {
         case .failed(let error):
             status.voicebank = "読めません"
             status.isVoicebankMissing = true
-            status.error = "音源「\(document.voicebankPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")」を読めません: \(error)"
+            let path = document.voicebankPath ?? "", name = URL(fileURLWithPath: path).lastPathComponent
+            status.error = FileManager.default.fileExists(atPath: path) ? "音源「\(name)」を読めません: \(error)"
+                : "音源「\(name)」が見つかりません。\(voicebankAdvice)"
         }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
@@ -116,6 +129,8 @@ public final class EditorModel: ObservableObject {
         status.isTempoWrong = kernel.is_tempo_wrong
         status.canUndo = instrument.canUndo
         status.canRedo = instrument.canRedo
+        status.unread = instrument.unread
+        status.isPositionMissing = isPositionMissing?() ?? false
         if status != self.status { self.status = status }
         if status.isPlaying, player != nil, kernel.seconds > songEnd + 0.5 { player?.stop() }
     }
@@ -150,11 +165,12 @@ public final class EditorModel: ObservableObject {
     // MARK: Notes
 
     /// What to show: the song, or what a drag makes of it.
-    var content: EditorContent { preview ?? EditorContent(score: document.score, selection: selection) }
+    var content: EditorContent { preview ?? EditorContent(score: document.score, selection: selection, pitchPoint: pitchPoint) }
 
     private func apply(_ content: EditorContent) {
         edit { $0 = content.score }
         selection = content.selection
+        pitchPoint = content.pitchPoint
     }
 
     /// Changes notes in one step for undoing.
@@ -167,9 +183,23 @@ public final class EditorModel: ObservableObject {
 
     func tap(at point: CGPoint, layout: PianoRollLayout) {
         endLyric()
+        switch settings.tool {
+        case .pitchPoint: return apply(content.tappedPitch(at: point, layout: layout, timeAxis: timeAxis))
+        case .drawPitch: return
+        case .select, .draw, .range: break
+        }
         switch content.tapped(at: point, layout: layout, settings: settings) {
         case .content(let content): apply(content)
         case .editLyric(let index): beginLyric(at: index)
+        }
+    }
+
+    func beginDrag(at point: CGPoint, layout: PianoRollLayout) -> (any EditorDrag)? {
+        endLyric()
+        return switch settings.tool {
+        case .pitchPoint: PitchPointDrag(from: point, content: content, layout: layout, timeAxis: timeAxis)
+        case .drawPitch: PitchStroke(from: point, content: content, layout: layout, settings: settings)
+        case .select, .draw, .range: NoteDrag(from: point, content: content, layout: layout, settings: settings)
         }
     }
 
@@ -245,6 +275,7 @@ public final class EditorModel: ObservableObject {
     private func forgetPlaces() {
         lyricIndex = nil
         selection = []
+        pitchPoint = nil
     }
 
     /// - Parameter isPicked: by the user, from anywhere.
@@ -254,16 +285,23 @@ public final class EditorModel: ObservableObject {
         refresh()
     }
 
-    /// Reads a UST or MIDI file. Asks which part to take when there are several.
+    /// Of the files that `openSong` reads from anywhere.
+    public static var songTypes: [UTType] { SongFile.extensions.compactMap { UTType(filenameExtension: $0) } }
+
+    /// Reads a UST, USTX or MIDI file. Asks which part to take when there are several.
     public func openSong(_ url: URL) {
         keepAccess(to: url)
         do {
-            let parts = try SongFile.load(contentsOf: url)
+            let song = try SongFile.load(contentsOf: url)
             message = ""
-            if parts.count == 1 {
-                openPart(parts[0])
+            if song.parts.count == 1 {
+                openPart(song.parts[0])
             } else {
-                self.parts = parts
+                parts = song.parts
+            }
+            let omissions = SongFile.Omission.allCases.filter(song.omissions.contains).map(\.title)
+            if !omissions.isEmpty {
+                message = "\(url.lastPathComponent) のうち、\(omissions.joined(separator: "、"))はまだ反映できません。"
             }
         } catch {
             message = "\(url.lastPathComponent) を読めません: \(error)"
@@ -296,8 +334,7 @@ public final class EditorModel: ObservableObject {
         stop()
         cursor = 0
         preview = nil
-        lyricIndex = nil
-        selection = []
+        forgetPlaces()
     }
 
     /// On an iPad, files that were picked are out of reach without this. Voicebanks are read from all the time, so it
@@ -306,6 +343,17 @@ public final class EditorModel: ObservableObject {
         #if os(iOS)
         _ = url.startAccessingSecurityScopedResource()
         #endif
+    }
+}
+
+private extension SongFile.Omission {
+    /// As OpenUtau has them.
+    var title: String {
+        switch self {
+        case .otherCurves: "その他の表情カーブ"
+        case .voiceColor: "voice color（CLR）"
+        case .phonemeTiming: "音素タイミング"
+        }
     }
 }
 #endif

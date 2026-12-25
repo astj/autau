@@ -10,6 +10,14 @@ tools/reference/run.sh /path/to/OpenUtau /tmp/autau-reference
 AUTAU_REFERENCE=/tmp/autau-reference swift test -c release -Xswiftc -enable-testing
 ```
 
+WORLDLINE-R1.1 も比べるときは、分離モデルと ONNX Runtime を取得して、両方に渡します。
+
+```
+tools/fetch-hnsep.sh /tmp/hnsep
+tools/reference/run.sh /path/to/OpenUtau /tmp/autau-reference /tmp/hnsep
+AUTAU_REFERENCE=/tmp/autau-reference AUTAU_HNSEP=/tmp/hnsep swift test -c release -Xswiftc -enable-testing
+```
+
 `AUTAU_REFERENCE` がないときのテストは、`Tests/AutauCoreTests/Reference` に入れてある 6 曲分の値を使います。Classic の音量は `classic.json` にまとめています。波形の代わりに 10 ミリ秒ごとの音量を比べます。テスト用の音源や曲を変えたら、`tools/reference/update-bundled.py /tmp/autau-reference` で更新してください。
 
 出力のアセンブリ名が `OpenUtau.Test` なのは、OpenUtau.Core がその名前にだけ内部 API を公開しているためです。

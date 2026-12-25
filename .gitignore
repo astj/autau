@@ -64,3 +64,6 @@ fastlane/test_output
 # tools/reference (.NET)
 /tools/reference/bin/
 /tools/reference/obj/
+
+# Fetched by tools/probe-ipad.sh
+/app/Frameworks/

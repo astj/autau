@@ -62,18 +62,4 @@ struct ClassicTests {
         }
         #expect(try renderer.render(original).audio == audio)
     }
-
-    @Test func cacheEvictsByBytesAndRetriesFailures() throws {
-        let cache = RenderCache<Int, String>(limit: 3) { _, value in value.utf8.count }
-        _ = cache.value(for: 1) { "a" }
-        _ = cache.value(for: 2) { "bb" }
-        #expect(cache.value(for: 1) { "miss" } == "a")
-        _ = cache.value(for: 3) { "c" }
-        #expect(cache.value(for: 2) { "new" } == "new")
-        _ = cache.value(for: 4) { "oversize" }
-        #expect(cache.value(for: 2) { "miss" } == "new")
-        enum Failure: Error { case failed }
-        #expect(throws: Failure.self) { try cache.value(for: 4) { throw Failure.failed } }
-        #expect(cache.value(for: 4) { "ok" } == "ok")
-    }
 }
