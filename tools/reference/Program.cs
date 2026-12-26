@@ -38,8 +38,7 @@ track.RendererSettings.resampler = WorldlineResampler.name;
 track.RendererSettings.wavtool = SharpWavtool.nameSimple;
 var part = (OpenUtau.Core.Ustx.UVoicePart)project.parts[0];
 
-// OpenUtau's UST import sets values for the first phoneme of a note only. In autau they apply to the consonants
-// around it too, except for the velocity.
+// In autau the values of a note apply to the consonants around it too, except for the velocity.
 foreach (var note in part.notes) {
     foreach (var exp in note.phonemeExpressions.Where(e => e.index == 0 && e.abbr != "vel").ToArray()) {
         foreach (int index in exp.abbr == "norm" ? new[] { 1 } : new[] { 1, 2 }) {

@@ -24,4 +24,4 @@ ONNX Runtime の導入、モデル探索、推論セッションの管理は R1.
 
 [tools/reference](../tools/reference/README.md) は OpenUtau 本体で人工音源を歌わせる。[Program.cs](../tools/reference/Program.cs) は現在 worldline と simple を指定し、同じ音素波形を convergence にも渡す。Hifi 用の出力は別名で追加すると既存の比較を維持できる。[ReferenceTests.swift](../Tests/AutauCoreTests/ReferenceTests.swift) と [ClassicTests.swift](../Tests/AutauCoreTests/ClassicTests.swift) が比較・キャッシュ検証の入口。開発時は Swift 6.4.4、.NET 10 を使用。
 
-OpenUtau の標準 UST 読み込みでは、今回の検証で worldline の Mt・Mb・Mv が resampler に届かなかった。Hifi でも比較時には `ResamplerItem` に実際に届いた値を確認する。実音源と生成波形はリポジトリに含めない。
+比較するときは、`ResamplerItem` に実際に届いた値を確認する。実音源と生成波形はリポジトリに含めない。

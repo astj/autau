@@ -158,7 +158,7 @@ public struct Phrase: Hashable, Sendable {
 private extension Phrase.Segment {
     init(_ phoneme: Phoneme, score: Score, phraseStart: Double) {
         let oto = phoneme.oto!
-        // By way of Float, as OpenUtau has it, which now and then loses a percent.
+        // By way of Float, as in OpenUtau, for the same whole percents.
         velocity = Int(score.value(.velocity, of: phoneme.settings) * 0.01 * 100)
         volume = Int(score.value(.volume, of: phoneme.settings) * 0.01 * 100)
         normalize = Int(score.value(.normalize, of: phoneme.settings))
