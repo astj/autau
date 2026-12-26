@@ -49,7 +49,7 @@ struct DamagedFileTests {
     }()
 
     /// Each reads and stretches samples in its own way.
-    private static let engines: [Renderer.Engine] = [.worldlineR, .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8)))]
+    private static let engines: [Renderer.Engine] = [.worldlineR, .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8))), .classic]
 
     private func problems(oto: String = oto, ust: String = ust, wav: Data = wav, frq: Data? = nil,
                           engine: Renderer.Engine = .worldlineR) throws -> [RenderProblem] {
@@ -67,6 +67,12 @@ struct DamagedFileTests {
             #expect(rendered.samples.allSatisfy { $0.isFinite })
         }
         return problems
+    }
+
+    @Test func classicCutoffPastEnd() throws {
+        #expect(throws: RenderError.self) {
+            try problems(oto: "a.wav=a,10,50,-310,40,20", engine: .classic)
+        }
     }
 
     @Test func undamaged() throws {

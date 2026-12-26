@@ -10,25 +10,35 @@ public struct RenderedPhrase: Sendable {
 /// Renders phrases with one voicebank. Safe to use from several threads.
 public final class Renderer: Sendable {
     /// How phrases are made. OpenUtau has the same renderers.
-    public enum Engine: Sendable {
+    public enum Engine: Sendable, Equatable {
         case worldlineR
         /// WORLDLINE-R1.1, which takes the noise of a voice apart from the rest.
         case worldlineR11(HarmonicSeparator)
+        /// OpenUtau Classic with the built-in worldline resampler.
+        case classic(wavtool: Wavtool)
+
+        public static var classic: Self { .classic(wavtool: .simple) }
 
         /// What analyzes the samples, and tells how long and how fine phrases may be.
         var worldline: Worldline {
             switch self {
-            case .worldlineR: .r
+            case .worldlineR, .classic: .r
             case .worldlineR11: .r11
             }
         }
 
         var separator: HarmonicSeparator? {
             switch self {
-            case .worldlineR: nil
+            case .worldlineR, .classic: nil
             case .worldlineR11(let separator): separator
             }
         }
+    }
+
+    /// What puts the phonemes of Classic together, by OpenUtau's names and in its order.
+    public enum Wavtool: String, CaseIterable, Sendable {
+        case convergence
+        case simple
     }
 
     public static let sampleRate = Worldline.sampleRate
@@ -41,6 +51,9 @@ public final class Renderer: Sendable {
     /// Decoded samples with their pitch and harmonic part, which take longer to find than the rest of a segment.
     private let sources = LimitedCache<URL, SourceSample>(limit: CacheLimit.bytes)
     private let analyses = AnalysisCache(limit: CacheLimit.bytes)
+
+    /// What Classic made of each phoneme, up to about three minutes.
+    private let resamples = LimitedCache<ClassicItem.ResampleKey, [Float]>(limit: 32 << 20)
 
     public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), engine: Engine = .worldlineR) {
         self.voicebank = voicebank
@@ -63,13 +76,31 @@ public final class Renderer: Sendable {
 
     /// - Parameter seed: of the noise that WORLDLINE-R1.1 makes.
     func render(_ phrase: Phrase, seed: UInt64) throws -> RenderedPhrase {
-        let segments = try phrase.segments.map { segment in
-            try withSource(segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
+        let samples: [Float]
+        switch engine {
+        case .worldlineR, .worldlineR11:
+            let segments = try phrase.segments.map { segment in
+                try withSource(segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
+            }
+            let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
+            samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
+        case .classic:
+            var output: [Float] = []
+            var alignment = PhaseAlignment()
+            for segment in phrase.segments {
+                guard let item = segment.classic, item.engine == engine else { throw Failure.incompatiblePhrase }
+                let key = item.resampleKey(for: segment)
+                let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.stride }) {
+                    try withSource(segment) { try item.resample(segment, source: $0, cache: analyses) }
+                }
+                item.mix(audio, alignment: &alignment, into: &output)
+            }
+            samples = output
         }
-        let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
-        let samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
     }
+
+    private enum Failure: Error { case incompatiblePhrase }
 
     /// Errors tell which sample they are about.
     private func withSource<T>(_ segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {

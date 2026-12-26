@@ -72,10 +72,35 @@ public struct TimeAxis: Sendable {
 
     public func milliseconds(atTick tick: Int) -> Double { milliseconds(atTick: Double(tick)) }
 
+    /// OpenUtau's adjusted tempo. Computing it in ticks avoids moving a pitch sample
+    /// across a tick boundary when subtracting two large millisecond positions.
+    func adjustedTempo(from start: Int, to end: Int) -> Double {
+        let first = segments.firstIndex { start < $0.tickEnd } ?? 0
+        let tempo = segments[first].bpm
+        if end <= segments[first].tickEnd { return tempo }
+        var ticks = 0.0
+        var position = start
+        for segment in segments[first...] {
+            let next = min(end, segment.tickEnd)
+            ticks += Double(next - position) * (tempo / segment.bpm)
+            if next == end { break }
+            position = next
+        }
+        return Double(end - start) / ticks * tempo
+    }
+
+    func floorTick(atMilliseconds ms: Double) -> Int {
+        tick(atMilliseconds: ms, rounding: .down)
+    }
+
     /// The nearest tick.
     public func tick(atMilliseconds ms: Double) -> Int {
+        tick(atMilliseconds: ms, rounding: .toNearestOrEven)
+    }
+
+    private func tick(atMilliseconds ms: Double, rounding: FloatingPointRoundingRule) -> Int {
         let segment = segments.first { $0.msPos == ms || $0.msEnd > ms } ?? segments[segments.count - 1]
         let tick = Double(segment.tickPos) + (ms - segment.msPos) * segment.ticksPerMs
-        return tick.isFinite ? Int(clamping: tick.roundedToEven) : segment.tickPos
+        return tick.isFinite ? Int(clamping: tick.rounded(rounding)) : segment.tickPos
     }
 }

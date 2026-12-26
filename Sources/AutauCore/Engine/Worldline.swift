@@ -172,7 +172,7 @@ struct SourceSample {
 
 /// A segment's features, stretched to its length on the frames of the phrase.
 struct AnalyzedSegment {
-    enum Failure: Error { case emptyRange }
+    enum Failure: Error { case emptyRange, cutoffExceedsDuration }
 
     let features: Worldline.Features
     /// What to multiply the pitch of each of those frames by.
@@ -205,13 +205,14 @@ struct AnalyzedSegment {
         breathiness = Double(segment.breath) * 0.01
     }
 
-    private static func stretch(_ segment: Phrase.Segment, frames: Range<Int>, source: SourceSample,
-                                cache: AnalysisCache) throws -> (Worldline.Features, modulation: [Double], stretch: [Double]) {
+    static func stretch(_ segment: Phrase.Segment, frames: Range<Int>, source: SourceSample,
+                        cache: AnalysisCache, classic: Bool = false) throws -> (Worldline.Features, modulation: [Double], stretch: [Double]) {
         let engine = source.engine
         let frameMs = engine.frameMs
         let hop = engine.hopSize
         let totalMs = Double(source.samples.count) / Double(Worldline.sampleRate) * 1000
         let endMs = segment.cutoff < 0 ? segment.offset - segment.cutoff : totalMs - segment.cutoff
+        if classic && endMs > totalMs + 0.1 { throw Failure.cutoffExceedsDuration }
         let firstFrame = max(0, Int(segment.offset / frameMs))
         let endFrame = min(source.f0.count, Int(clamping: (endMs / frameMs).rounded(.up)))
         guard endFrame > firstFrame else { throw Failure.emptyRange }
@@ -226,7 +227,7 @@ struct AnalyzedSegment {
             Array(whole[available]) + repeatElement(0, count: (to - from) * hop - available.count)
         }
         let samples = cut(source.samples)
-        let gain = Float(segment.volume) * 0.01 * levelingGain(samples, f0: f0, filePeak: source.peak, amount: segment.normalize)
+        let gain = classic ? 1 : Float(segment.volume) * 0.01 * levelingGain(samples, f0: f0, filePeak: source.peak, amount: segment.normalize)
         let analyzed = cache.analysis(for: .init(file: segment.file, from: from, to: to, gain: gain)) {
             engine.analyze(samples.map { $0 * gain }, harmonics: source.harmonics.map { cut($0).map { $0 * gain } }, f0: f0)
         }
@@ -240,14 +241,16 @@ struct AnalyzedSegment {
         let vowelSpeed = vowelMs > 0 ? (sourceVowelMs / vowelMs).clamped(to: 0.01...1) : 1
 
         let bins = Worldline.bins
-        let frames = frames.clamped(to: 0..<totalCount)
+        let frames = classic ? frames : frames.clamped(to: 0..<totalCount)
         let count = frames.count
         var result = Worldline.Features(f0: .init(repeating: 0, count: count), hasHarmonics: engine.usesHarmonics)
         let deviation = f0.map { Self.modulation(of: $0, average: source.averageF0, amount: segment.modulation) }
         var modulation = [Double](repeating: 1, count: count)
         var stretch = modulation
         for i in 0..<count {
-            let ms = Double(frames.lowerBound + i) * frameMs
+            // Classic repeats the two edge frames to let synthesis settle.
+            let frame = (frames.lowerBound + i).clamped(to: 0...(totalCount - 1))
+            let ms = Double(frame) * frameMs
             let sourceMs = ms < consonantMs ? ms * consonantSpeed : segment.consonant + (ms - consonantMs) * vowelSpeed
             stretch[i] = 1 / (ms < consonantMs ? consonantSpeed : vowelSpeed)
             let position = ((sourceMs + offsetInFrame) / frameMs + Double(firstFrame - from)).clamped(to: 0...Double(f0.count - 1))
@@ -255,7 +258,7 @@ struct AnalyzedSegment {
             let next = min(index + 1, f0.count - 1)
             let t = index + 1 < f0.count ? position - Double(index) : 0
             result.f0[i] = f0[index] * (1 - t) + f0[next] * t
-            modulation[i] = deviation[index] * (1 - t) + deviation[next] * t
+            if !classic { modulation[i] = deviation[index] * (1 - t) + deviation[next] * t }
             for k in 0..<bins {
                 result.spectrum[i * bins + k] = Double(analyzed.spectrum[index * bins + k]) * (1 - t)
                     + Double(analyzed.spectrum[next * bins + k]) * t

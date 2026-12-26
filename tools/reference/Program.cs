@@ -34,6 +34,8 @@ singer.EnsureLoaded();
 var project = Ust.Load(new[] { ustFile });
 var track = project.tracks[0];
 track.Singer = singer;
+track.RendererSettings.resampler = WorldlineResampler.name;
+track.RendererSettings.wavtool = SharpWavtool.nameSimple;
 var part = (OpenUtau.Core.Ustx.UVoicePart)project.parts[0];
 
 // OpenUtau's UST import sets values for the first phoneme of a note only. In autau they apply to the consonants
@@ -111,6 +113,22 @@ for (int i = 0; i < phrases.Length; ++i) {
     });
 }
 WriteFloats(Path.Combine(outDir, "mix.f32"), mix);
+
+var classic = new ClassicRenderer();
+var classicSource = PhraseSource.FromDoc(doc, trackDoc, partDoc, layout, phonemes, 0, singer, classic);
+var classicPhrases = classicSource?.BuildPhrases() ?? Array.Empty<RenderPhrase>();
+for (int i = 0; i < classicPhrases.Length; ++i) {
+    var phrase = classicPhrases[i];
+    if (phrase.wavtool != SharpWavtool.nameSimple || phrase.phones.Any(p => p.resampler != WorldlineResampler.name)) {
+        throw new InvalidOperationException("Expected worldline + simple");
+    }
+    var rendered = classic.Render(phrase, new Progress(1), 0, new CancellationTokenSource(), false);
+    WriteFloats(Path.Combine(outDir, $"classic{i:D3}.f32"), rendered.samples);
+    // Reuse the same 16-bit resamples to isolate the effect of phase compensation.
+    var items = phrase.phones.Select(p => new ResamplerItem(phrase, p)).ToList();
+    var aligned = new SharpWavtool(true).Concatenate(items, string.Empty, new CancellationTokenSource());
+    WriteFloats(Path.Combine(outDir, $"convergence{i:D3}.f32"), aligned);
+}
 
 var dump = new {
     tempos = project.tempos.Select(t => new { t.position, t.bpm }),

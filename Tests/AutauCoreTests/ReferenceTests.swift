@@ -209,6 +209,28 @@ struct ReferenceTests {
         }
     }
 
+    @Test(arguments: songs, [Renderer.Wavtool.simple, .convergence])
+    func classicMatches(_ song: String, _ wavtool: Renderer.Wavtool) throws {
+        let method = wavtool == .simple ? "classic" : "convergence"
+        let (score, dump) = try load(song)
+        let renderer = renderer(for: song, engine: .classic(wavtool: wavtool))
+        let phrases = renderer.phrases(of: score).phrases
+        try #require(phrases.count == dump.phrases.count)
+        var levels: [[Double]]?
+        if referenceRoot == nil {
+            let url = try #require(Bundle.module.url(forResource: "classic", withExtension: "json", subdirectory: "Reference"))
+            let bundled = try JSONDecoder().decode([String: [String: [[Double]]]].self, from: Data(contentsOf: url))
+            levels = bundled[method]?[song]
+            try #require(levels?.count == phrases.count)
+        }
+        for (i, phrase) in phrases.enumerated() {
+            let rendered = try renderer.render(phrase)
+            #expect(rendered.start == dump.phrases[i].offset)
+            let file = method + String(format: "%03d.f32", i)
+            try compare(rendered.samples, levels: levels?[i], path: "ref/\(song)/\(file)")
+        }
+    }
+
     private func compare(_ samples: [Float], levels: [Double]?, path: String) throws {
         if let levels {
             let actual = stride(from: 0, to: samples.count, by: 441).map { start in
@@ -224,6 +246,22 @@ struct ReferenceTests {
         #expect(samples.count == expected.count)
         // In steps of 16 bits. Unvoiced sounds move by up to 5 when the input changes by no more than rounding.
         #expect(zip(samples, expected).allSatisfy { abs($0 - $1) < 8.0 / 32768 }, "\(path)")
+    }
+
+    @Test func switchingRendererReplacesCachedAudio() throws {
+        let (score, _) = try load("expressive")
+        let session = RenderSession(renderer: renderer(for: "expressive"))
+        session.setScore(score)
+        try #require(session.waitUntilFinished(timeout: 60))
+        let original = session.mixdown().audio.samples
+        let classic = renderer(for: "expressive", engine: .classic)
+        session.setRenderer(classic)
+        try #require(session.waitUntilFinished(timeout: 60))
+        let mix = session.mixdown()
+        #expect(mix.errors.isEmpty)
+        #expect(!equal(original, mix.audio.samples))
+        let expected = try classic.render(score).audio
+        #expect(equal(mix.audio.samples, expected))
     }
 
     private func equal<T: Equatable>(_ a: [T], _ b: [T]) -> Bool { a == b }

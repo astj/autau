@@ -33,6 +33,7 @@ public struct Phrase: Hashable, Sendable {
         var breath: Int
         /// How much of the sample's own ups and downs of pitch to keep, in percent.
         var modulation: Int
+        var classic: ClassicItem?
     }
 
     /// Where the phrase's audio starts in the song, and how long it is, in milliseconds.
@@ -138,6 +139,13 @@ public struct Phrase: Hashable, Sendable {
         let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
                                         count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis,
                                         deviation: score.pitchDeviation)
+        if case let .classic(wavtool) = engine {
+            for (index, phoneme) in phonemes.enumerated() {
+                segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, score: score, pitches: pitches,
+                                                      phraseStart: start, pitchStart: pitchStart, timeAxis: timeAxis,
+                                                      wavtool: wavtool)
+            }
+        }
         let frameMs = engine.worldline.frameMs
         f0 = (0..<Int((lengthMs / frameMs).rounded(.up))).map { frame in
             let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * frameMs) - pitchStart

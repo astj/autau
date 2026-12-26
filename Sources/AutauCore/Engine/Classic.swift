@@ -1,0 +1,178 @@
+// Ported from OpenUtau (MIT, Copyright (c) 2014 StAkira): Classic/ResamplerItem.cs,
+// Render/Worldline.cs (Resample), Classic/SharpWavtool.cs (simple), Format/Wave.cs
+import Foundation
+
+/// Additional inputs for a single Classic resample. Keep them in the phrase's sound key.
+struct ClassicItem: Hashable, Sendable {
+    private struct Point: Hashable, Sendable {
+        let x: Float
+        let y: Float
+    }
+
+    private let points: [Point]
+    private let offset: Int
+    private let head: PhaseWindow?
+    private let tail: PhaseWindow?
+    var engine: Renderer.Engine { head == nil ? .classic : .classic(wavtool: .convergence) }
+
+    fileprivate struct Flags: Hashable, Sendable {
+        let tension, breathiness, voicing: Int
+
+        init(score: Score, note: Note) {
+            func value(_ parameter: NoteExpression) -> Int {
+                let raw = score.value(parameter, of: note)
+                return Int(raw.isFinite ? raw.clamped(to: parameter.range) : parameter.defaultValue)
+            }
+            tension = value(.tension)
+            breathiness = value(.breathiness)
+            voicing = value(.voicing)
+        }
+    }
+    private let flags: Flags
+
+    /// Inputs to worldline only. Placement, phase correction and the envelope belong to the wavtool.
+    struct ResampleKey: Hashable, Sendable {
+        let file: URL
+        let offset, consonant, cutoff, stretchedLength: Double
+        let velocity, volume, normalize, gender: Int
+        fileprivate let flags: Flags
+        let pitch: [Double]
+
+        var pitchBytes: Int { pitch.count * MemoryLayout<Double>.stride }
+    }
+
+    func resampleKey(for segment: Phrase.Segment) -> ResampleKey {
+        ResampleKey(file: segment.file, offset: segment.offset, consonant: segment.consonant,
+                    cutoff: segment.cutoff, stretchedLength: segment.stretchedLength,
+                    velocity: segment.velocity, volume: segment.volume, normalize: segment.normalize,
+                    gender: segment.gender, flags: flags, pitch: pitch)
+    }
+
+    private let pitch: [Double]
+    private let startMs: Double
+
+    private static let padding = 2
+
+    init(_ segment: Phrase.Segment, phoneme: Phoneme, score: Score, pitches: [Float], phraseStart: Double,
+         pitchStart: Int, timeAxis: TimeAxis, wavtool: Renderer.Wavtool) {
+        flags = Flags(score: score, note: phoneme.settings)
+        // The envelope truncates the skip, while placement rounds it.
+        let skip = segment.skip * 44100 / 1000
+        let position = Int((segment.position * 44100 / 1000).roundedToEven)
+        offset = position - Int(skip.roundedToEven)
+        let shift = -Double(phoneme.envelope[0].x)
+        points = phoneme.envelope.map { point in
+            Point(x: Float((Double(point.x) + shift) * 44100 / 1000) + Float(Int(skip)), y: point.y / 100)
+        }
+        if wavtool == .convergence {
+            func frequency(at sample: Int) -> Double {
+                let ms = Float(sample) / 44100 * 1000
+                let tick = timeAxis.tick(atMilliseconds: phraseStart + Double(ms))
+                let index = Int((Double(tick - pitchStart) / Double(PitchCurve.interval)).roundedToEven)
+                let tone = pitches[index.clamped(to: 0...(pitches.count - 1))] / 100
+                return min(MusicMath.toneToFrequency(Double(tone)), Phrase.maximumFrequency)
+            }
+            let count = Int(segment.stretchedLength * 44100 / 1000)
+            head = PhaseWindow(center: (points[0].x + points[1].x) * 0.5, offset: offset, sampleCount: count, frequencyAt: frequency)
+            tail = PhaseWindow(center: (points[3].x + points[4].x) * 0.5, offset: offset, sampleCount: count, frequencyAt: frequency)
+        } else {
+            head = nil
+            tail = nil
+        }
+
+        let frameMs = Worldline.r.frameMs
+        let offsetFraction = segment.offset - floor(segment.offset / frameMs) * frameMs
+        let start = Double(Self.padding) * frameMs + offsetFraction
+        startMs = start
+
+        // The resampler's five-tick grid has a single tempo even across a tempo change.
+        let tempo = timeAxis.adjustedTempo(from: phoneme.position, to: phoneme.end)
+        let resolution = Double(TimeAxis.ticksPerQuarter)
+        let interval = Double(PitchCurve.interval)
+        let step = 60_000 * interval / (tempo * resolution)
+        let origin = phoneme.positionMs - (phoneme.preutter + segment.skip)
+        let duration = phoneme.positionMs + Double(phoneme.envelope[4].x) - origin
+        let count = max(0, Int(clamping: ceil(tempo * resolution * duration / 60_000 / interval)))
+        let firstTick = timeAxis.floorTick(atMilliseconds: phraseStart)
+        let tone = Double(phoneme.settings.tone)
+
+        // Only sample the two bends needed at each WORLD frame. At high tempos the grid can be very large.
+        func bend(_ index: Int) -> Double {
+            let ms = origin + Double(index) * step
+            let tick = timeAxis.floorTick(atMilliseconds: ms)
+            let interval = PitchCurve.interval
+            let position = (Double(tick - firstTick) / Double(interval)).clamped(to: 0...Double(pitches.count - 1))
+            let lower = Int(position)
+            let upper = Int(ceil(position))
+            let width = timeAxis.milliseconds(atTick: tick + interval) - timeAxis.milliseconds(atTick: tick)
+            let alpha = (ms - timeAxis.milliseconds(atTick: firstTick + lower * interval)) / width
+            let cents = Double(pitches[lower]) + Double(pitches[upper] - pitches[lower]) * alpha
+            return (cents - tone * 100).roundedToEven
+        }
+
+        let frames = Int(ceil(segment.stretchedLength / frameMs)) + 2 * Self.padding
+        let bendStep = 60_000 / tempo / resolution * interval
+        pitch = (0..<frames).map { frame in
+            var cents = 0.0
+            if count > 0 {
+                let position = ((Double(frame) * frameMs - start) / bendStep).clamped(to: 0...Double(count - 1))
+                let index = Int(position)
+                let fraction = position - Double(index)
+                cents = bend(index) * (1 - fraction) + bend(Int(ceil(position))) * fraction
+            }
+            return min(MusicMath.toneToFrequency(tone + cents * 0.01), Phrase.maximumFrequency)
+        }
+    }
+
+    func resample(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws -> [Float] {
+        let frames = -Self.padding..<(pitch.count - Self.padding)
+        var features = try AnalyzedSegment.stretch(segment, frames: frames, source: source, cache: cache, classic: true).0
+        for i in features.f0.indices where features.f0[i] > Worldline.f0Floor {
+            features.f0[i] = pitch[i]
+        }
+        let voiced = Double(features.f0.count { $0 > 40 }) / Double(features.count)
+        let voice = Worldline.Voice(gender: .init(repeating: 0.5 + Double(segment.gender) * 0.005, count: features.count),
+                                   breathiness: .init(repeating: 0.5 + Double(flags.breathiness) * 0.005, count: features.count),
+                                   stretch: .init(repeating: 1, count: features.count))
+        let audio = source.engine.synthesize(features, voice: voice, seed: 0,
+                                         tension: 0.5 + Double(flags.tension) * 0.005,
+                                         voicing: Double(flags.voicing) * 0.01)
+        let first = min(audio.count, Int(startMs * 44100 / 1000))
+        let end = min(audio.count, first + Int(segment.stretchedLength * 44100 / 1000))
+        let output = audio[first..<end]
+
+        // Classic normalizes after synthesis. Use the file peak for mostly unvoiced samples.
+        let weight = 1 / (1 + exp(5 - 10 * voiced))
+        let peak = Double(output.lazy.map(abs).max() ?? 0) * weight + Double(source.peak) * (1 - weight)
+        let gain = peak == 0 ? 1 : pow(0.5 / peak, Double(segment.normalize) * 0.01)
+        let volume = Double(segment.volume) * 0.01
+        return output.map { sample in
+            // The two tools exchange signed 16-bit PCM in OpenUtau.
+            let value = Float(Double(sample) * gain * volume)
+            return value.isFinite ? (value.clamped(to: -1...1) * 32767).rounded(.towardZero) / 32768 : 0
+        }
+    }
+
+    /// Measure phase before applying the envelope.
+    func mix(_ samples: [Float], alignment: inout PhaseAlignment, into output: inout [Float]) {
+        var offset = self.offset
+        if let head, let tail {
+            offset += alignment.shift(head: head, tail: tail, samples: samples, offset: offset)
+        }
+        let end = max(0, offset + samples.count)
+        if end > output.count {
+            output.append(contentsOf: repeatElement(0, count: end - output.count))
+        } else if end < output.count {
+            output.removeLast(output.count - end)
+        }
+        var next = 0
+        for i in samples.indices.dropFirst(max(0, -offset)) {
+            while next < points.count && Float(i) > points[next].x { next += 1 }
+            guard next < points.count else { break }
+            guard next > 0 else { continue }
+            let left = points[next - 1], right = points[next]
+            let gain = left.y + (right.y - left.y) * (Float(i) - left.x) / (right.x - left.x)
+            output[offset + i] += samples[i] * gain
+        }
+    }
+}
