@@ -128,6 +128,8 @@ for (int i = 0; i < classicPhrases.Length; ++i) {
     var items = phrase.phones.Select(p => new ResamplerItem(phrase, p)).ToList();
     var aligned = new SharpWavtool(true).Concatenate(items, string.Empty, new CancellationTokenSource());
     WriteFloats(Path.Combine(outDir, $"convergence{i:D3}.f32"), aligned);
+    var coalesced = new SharpWavtoolCoalesce().Concatenate(items, string.Empty, new CancellationTokenSource());
+    WriteFloats(Path.Combine(outDir, $"coalesce{i:D3}.f32"), coalesced);
 }
 
 var dump = new {

@@ -209,9 +209,13 @@ struct ReferenceTests {
         }
     }
 
-    @Test(arguments: songs, [Renderer.Wavtool.simple, .convergence])
+    @Test(arguments: songs, [Renderer.Wavtool.simple, .convergence, .coalesce])
     func classicMatches(_ song: String, _ wavtool: Renderer.Wavtool) throws {
-        let method = wavtool == .simple ? "classic" : "convergence"
+        let method = switch wavtool {
+        case .simple: "classic"
+        case .convergence: "convergence"
+        case .coalesce: "coalesce"
+        }
         let (score, dump) = try load(song)
         let renderer = renderer(for: song, engine: .classic(wavtool: wavtool))
         let phrases = renderer.phrases(of: score).phrases

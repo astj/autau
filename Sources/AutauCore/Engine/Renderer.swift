@@ -38,6 +38,7 @@ public final class Renderer: Sendable {
     /// What puts the phonemes of Classic together, by OpenUtau's names and in its order.
     public enum Wavtool: String, CaseIterable, Sendable {
         case convergence
+        case coalesce
         case simple
     }
 
@@ -84,17 +85,23 @@ public final class Renderer: Sendable {
             }
             let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
             samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
-        case .classic:
+        case .classic(let wavtool):
             var output: [Float] = []
             var alignment = PhaseAlignment()
+            var coalesce = Coalesce()
             for segment in phrase.segments {
                 guard let item = segment.classic, item.engine == engine else { throw Failure.incompatiblePhrase }
                 let key = item.resampleKey(for: segment)
                 let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.stride }) {
                     try withSource(segment) { try item.resample(segment, source: $0, cache: analyses) }
                 }
-                item.mix(audio, alignment: &alignment, into: &output)
+                if wavtool == .coalesce {
+                    coalesce.mix(audio, item: item, into: &output)
+                } else {
+                    item.mix(audio, alignment: &alignment, into: &output)
+                }
             }
+            if wavtool == .coalesce { Coalesce.softClip(&output) }
             samples = output
         }
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
