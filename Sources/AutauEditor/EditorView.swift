@@ -456,6 +456,8 @@ private struct SettingsView: View {
             Text("音符を書いたり動かしたりしたときに、その高さの音を鳴らします。鍵盤は、オフのときも鳴ります。").font(.caption).foregroundColor(.secondary)
             Toggle("ピッチ曲線を表示", isOn: $model.settings.isPitchShown)
             Toggle("ビブラートのつまみを表示", isOn: $model.settings.isVibratoShown)
+            Toggle("ローマ字の歌詞をかなに変換", isOn: $model.isRomajiConverted)
+            Text("日本語入力を使えないときに、「ka」と打って「か」を入れられます。").font(.caption).foregroundColor(.secondary)
             if model.player == nil {
                 Divider()
                 HStack {

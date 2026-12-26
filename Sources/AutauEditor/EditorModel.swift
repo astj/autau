@@ -36,8 +36,8 @@ public final class EditorModel: ObservableObject {
         var missingWavtool: String?
         var phraseCount = 0
         var finishedCount = 0
-        /// Where nothing sounds yet, in milliseconds.
-        var unfinished: [Range<Double>] = []
+        /// Indices of the notes that do not sound yet, once that takes a while.
+        var unfinishedNotes = IndexSet()
         /// By index of the note.
         var problems: [Int: RenderProblem.Kind] = [:]
         /// Where the sounds of the notes went, when the song was last looked at.
@@ -77,6 +77,13 @@ public final class EditorModel: ObservableObject {
         didSet { UserDefaults.standard.set(isGuideOn, forKey: Self.guideKey) }
     }
     private static let guideKey = "guideTone"
+    /// Whether romaji becomes kana when it is typed, for where no input method reaches the text fields.
+    @Published var isRomajiConverted = UserDefaults.standard.bool(forKey: romajiKey) {
+        didSet { UserDefaults.standard.set(isRomajiConverted, forKey: Self.romajiKey) }
+    }
+    private static let romajiKey = "romajiLyrics"
+    private var renderingStart: Date?
+    private static let noticeableDelay = 0.4
     private var guideTone: Int?
     private var guideEnd: Task<Void, Never>?
     /// What is played in place of the whole song, in ticks.
@@ -183,7 +190,14 @@ public final class EditorModel: ObservableObject {
         }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
-        status.unfinished = session.unfinished
+        // Most edits are rendered at once, where notes would only flicker.
+        if session.unfinishedNotes.isEmpty {
+            renderingStart = nil
+        } else {
+            let start = renderingStart ?? Date()
+            renderingStart = start
+            if start.timeIntervalSinceNow < -Self.noticeableDelay { status.unfinishedNotes = session.unfinishedNotes }
+        }
         status.problems = Dictionary(session.problems.map { ($0.noteIndex, $0.kind) }) { first, _ in first }
         status.phonemes = session.phonemes
         let unprepared = session.errors.count { ($0.underlying as? HarmonicSeparator.Failure) == .notEnoughMemory }
@@ -210,11 +224,6 @@ public final class EditorModel: ObservableObject {
     }
 
     private var songEnd: Double { timeAxis.milliseconds(atTick: PianoRollLayout.end(of: document.score)) / 1000 }
-
-    /// Whether it is silent because rendering has not come this far.
-    var isAheadOfRendering: Bool {
-        status.isPlaying && status.unfinished.contains { $0.contains(playhead * 1000) }
-    }
 
     // MARK: Playing
 
@@ -544,9 +553,9 @@ public final class EditorModel: ObservableObject {
         return selected.isEmpty ? Array(document.score.notes.indices) : selected
     }
 
-    /// What typed text stands for: kana, where it is romaji and the voicebank does not have it under that name.
+    /// What typed text stands for: kana, where the user wants that for romaji and the voicebank does not have it under that name.
     func lyrics(from text: String) -> String {
-        guard let kana = Romaji.kana(text) else { return text }
+        guard isRomajiConverted, let kana = Romaji.kana(text) else { return text }
         guard case .loaded(let voicebank) = instrument.voicebank else { return document.usesLyricsAsAliases ? text : kana }
         func has(_ lyric: String) -> Bool { voicebank.oto(lyric: lyric, tone: 60) != nil }
         // Only what is there can be sung as it is.

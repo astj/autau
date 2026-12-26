@@ -292,6 +292,13 @@ struct RenderSessionTests {
         #expect(abs(length(96000) - expected) < 0.002)
     }
 
+    @Test func notesOfPhrases() {
+        let lyrics = ["あ", "+", "か", "nothing", "さ", "+"]
+        let score = Score(notes: lyrics.enumerated().map { Note(position: $0 * 480, duration: $0 == 2 ? 240 : 480, tone: 57, lyric: $1) })
+        let plan = Phrase.build(score: score, voicebank: TestData.voicebank, phonemizer: LyricPhonemizer())
+        #expect(plan.notes == [0...2, 4...5] && plan.phrases.count == 2)
+    }
+
     @Test func waiting() {
         let session = RenderSession(renderer: song("plain").renderer)
         #expect(session.waitUntilFinished())
@@ -299,7 +306,7 @@ struct RenderSessionTests {
         #expect(!session.waitUntilFinished(timeout: 0))
         #expect(session.waitUntilFinished())
         #expect(session.status.isFinished)
-        #expect(session.status.unfinished.isEmpty)
+        #expect(session.status.unfinishedNotes.isEmpty)
     }
 
     @Test(arguments: [0, 40 << 20]) func littleMemoryOnlyTakesTime(bytes: Int) {

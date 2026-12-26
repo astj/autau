@@ -103,23 +103,28 @@ public struct Phrase: Hashable, Sendable {
             }
         }
         let phonemes = all.filter { $0.problem == nil }
-        var phrases: [Phrase] = []
+        var phrases: [Phrase] = [], notes: [ClosedRange<Int>] = []
         var start = 0
         for end in phonemes.indices.map({ $0 + 1 }) where end == phonemes.count || phonemes[end - 1].end != phonemes[end].position {
             let first = phonemes[start], last = phonemes[end - 1]
             if last.endMs - first.positionMs + first.preutter <= engine.worldline.longestPhraseMs, max(abs(first.positionMs), abs(last.endMs)) <= maximumDistanceMs {
                 phrases.append(Phrase(phonemes[start..<end], score: score, layout: layout, timeAxis: timeAxis, engine: engine))
+                // Those that only go on with the one before have no phonemes.
+                let following = layout.indices[(last.noteIndex + 1)...].prefix { layout[$0].extends != nil }
+                notes.append(min(first.noteIndex, last.noteIndex)...(following.last ?? max(first.noteIndex, last.noteIndex)))
             } else {
                 problems.append(RenderProblem(noteIndex: first.noteIndex, kind: .tooLong))
             }
             start = end
         }
-        return Plan(phrases: phrases, problems: problems.sorted { $0.noteIndex < $1.noteIndex }, phonemes: phonemes.map(PhonemePlace.init))
+        return Plan(phrases: phrases, notes: notes, problems: problems.sorted { $0.noteIndex < $1.noteIndex }, phonemes: phonemes.map(PhonemePlace.init))
     }
 
     /// What a score comes to with a voicebank.
     struct Plan {
         var phrases: [Phrase]
+        /// Those that each phrase has.
+        var notes: [ClosedRange<Int>]
         var problems: [RenderProblem]
         /// Those that are sung, in order of time.
         var phonemes: [PhonemePlace]

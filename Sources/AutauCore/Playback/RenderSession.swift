@@ -8,8 +8,8 @@ public final class RenderSession: @unchecked Sendable {
         public var phraseCount = 0
         /// Phrases that play, or that failed.
         public var finishedCount = 0
-        /// Where the others are, in milliseconds from the start of the song. Those that touch are one.
-        public var unfinished: [Range<Double>] = []
+        /// The notes of the others, by index.
+        public var unfinishedNotes = IndexSet()
         public var problems: [RenderProblem] = []
         public var phonemes: [PhonemePlace] = []
         public var errors: [RenderError] = []
@@ -37,6 +37,7 @@ public final class RenderSession: @unchecked Sendable {
 
     private struct Item {
         var phrase: Phrase
+        var notes: ClosedRange<Int>
         var key: Key
         var start: Int
     }
@@ -138,12 +139,7 @@ public final class RenderSession: @unchecked Sendable {
             status.phraseCount = plan.items.count
             status.finishedCount = plan.items.count { clips[$0.key] != nil || errors[$0.key] != nil }
             for item in plan.items where clips[item.key] == nil && errors[item.key] == nil {
-                let start = item.phrase.startMs, end = max(start, start + item.phrase.lengthMs)
-                if let last = status.unfinished.last, start <= last.upperBound {
-                    status.unfinished[status.unfinished.count - 1] = min(last.lowerBound, start)..<max(last.upperBound, end)
-                } else {
-                    status.unfinished.append(start..<end)
-                }
+                status.unfinishedNotes.insert(integersIn: item.notes)
             }
             status.problems = plan.problems
             status.phonemes = plan.phonemes
@@ -221,9 +217,9 @@ public final class RenderSession: @unchecked Sendable {
         let request = latest
         condition.unlock()
 
-        let made = request.renderer?.plan(of: request.score) ?? Phrase.Plan(phrases: [], problems: [], phonemes: [])
-        let items = made.phrases.map { phrase in
-            Item(phrase: phrase, key: Key(sound: phrase.sound, sampleRate: request.sampleRate, rendererNumber: request.rendererNumber),
+        let made = request.renderer?.plan(of: request.score) ?? Phrase.Plan(phrases: [], notes: [], problems: [], phonemes: [])
+        let items = zip(made.phrases, made.notes).map { phrase, notes in
+            Item(phrase: phrase, notes: notes, key: Key(sound: phrase.sound, sampleRate: request.sampleRate, rendererNumber: request.rendererNumber),
                  start: Int(phrase.startMs * Double(request.sampleRate) / 1000))
         }
         let timeAxis = TimeAxis(tempos: request.score.tempos)

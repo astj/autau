@@ -67,6 +67,11 @@ struct EditorModelTests {
     @Test func lyricsInRomaji() throws {
         let instrument = Instrument(), model = EditorModel(instrument: instrument)
         model.openPart(Score(notes: notes))
+        let isConverted = model.isRomajiConverted
+        defer { model.isRomajiConverted = isConverted }
+        model.isRomajiConverted = false
+        #expect(model.lyrics(from: "ka") == "ka")
+        model.isRomajiConverted = true
         model.beginLyric(at: 0)
         model.lyric = "kakko"
         model.submitLyric()

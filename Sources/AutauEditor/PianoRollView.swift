@@ -391,7 +391,6 @@ struct PianoRollView: View {
         var frames: [CGRect] = []
         if !model.status.problems.isEmpty { frames.append(CGRect(x: grid.width - 200, y: 4, width: 200, height: 40)) }
         if model.status.isTempoWrong { frames.append(CGRect(x: grid.width - 380, y: 4 + 38 * CGFloat(frames.count), width: 380, height: 40)) }
-        if model.isAheadOfRendering { frames.append(CGRect(x: grid.width - 380, y: 4 + 38 * CGFloat(frames.count), width: 380, height: 40)) }
         return frames
     }
 
@@ -417,14 +416,6 @@ struct PianoRollView: View {
             }
             if model.status.isTempoWrong {
                 Label("DAW と曲のテンポが違うため、位置がずれます。", systemImage: "metronome")
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(Capsule().fill(.regularMaterial))
-                    .overlay(Capsule().stroke(Color.orange, lineWidth: 1))
-                    .allowsHitTesting(false)
-            }
-            if model.isAheadOfRendering {
-                Label("まだレンダリング中です。できたところから鳴ります。", systemImage: "hourglass")
                     .padding(.horizontal, 10)
                     .frame(height: 32)
                     .background(Capsule().fill(.regularMaterial))
@@ -608,8 +599,9 @@ struct PianoRollView: View {
             let isSelected = selection.contains(index)
             // What a drag is about to change has not been looked at yet.
             let isProblem = model.preview == nil && model.status.problems[index] != nil
-            return frame.intersects(visible) ? (note: note, frame: frame, fill: colors.fill(isSelected: isSelected, isProblem: isProblem),
-                                                border: isSelected ? Color.accentColor : isProblem ? colors.problemBorder : colors.noteBorder,
+            let isWaiting = model.preview == nil && model.status.unfinishedNotes.contains(index)
+            return frame.intersects(visible) ? (note: note, frame: frame, fill: colors.fill(isSelected: isSelected, isProblem: isProblem, isWaiting: isWaiting),
+                                                border: isSelected ? Color.accentColor : isProblem ? colors.problemBorder : isWaiting ? colors.waitingBorder : colors.noteBorder,
                                                 isSelected: isSelected, isProblem: isProblem) : nil
         }
         for note in notes {
@@ -707,12 +699,6 @@ struct PianoRollView: View {
             let left = layout.x(ofTick: Double(loop.lowerBound)), right = layout.x(ofTick: Double(loop.upperBound))
             let isOn = chosenLoop != nil || model.isLooping
             ruler.fill(Path(CGRect(x: left, y: 0, width: right - left, height: area.minY - 1)), with: .color(isOn ? .accentColor.opacity(0.3) : .gray.opacity(0.3)))
-        }
-        // What does not sound yet.
-        for range in model.status.unfinished {
-            let left = layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: range.lowerBound)))
-            let right = layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: range.upperBound)))
-            ruler.fill(Path(CGRect(x: left, y: area.minY - 5, width: max(2, right - left), height: 4)), with: .color(.orange))
         }
         for line in lines {
             guard let number = line.barNumber else { continue }
@@ -866,12 +852,17 @@ struct PianoRollColors {
     var noteBorder: Color { color(0x4C8A55, 0x7CC48C) }
     var problem: Color { color(0xFFE0B0, 0x6B4A1E) }
     var problemBorder: Color { color(0xC97A00, 0xF0A840) }
+    /// Of notes that are not rendered yet.
+    var waiting: Color { color(0xD3D7E0, 0x474D5C) }
+    var waitingBorder: Color { color(0x8A93A8, 0x8F98AD) }
     var lyric: Color { color(0x1C1E24, 0xFFFFFF) }
     var pitch: Color { color(0xD0303F, 0xFF8F96) }
 
     var selected: Color { color(0x9CC8FF, 0x2C5C99) }
 
-    func fill(isSelected: Bool, isProblem: Bool) -> Color { isSelected ? selected : isProblem ? problem : note }
+    func fill(isSelected: Bool, isProblem: Bool, isWaiting: Bool = false) -> Color {
+        isSelected ? selected : isProblem ? problem : isWaiting ? waiting : note
+    }
 
     func draw(_ lines: [PianoRollLayout.Line], in context: GraphicsContext, visible: CGRect, layout: PianoRollLayout) {
         for line in lines {
