@@ -42,9 +42,8 @@ struct PianoRollView: View {
     @State private var shownSong: String?
     #if os(macOS)
     @State private var mouse = Mouse()
-    #else
-    @State private var barSize = CGSize(width: 330, height: 44)
     #endif
+    @State private var barSize = CGSize(width: 330, height: 44)
     /// What the keys that were held when the touch began do to the selection.
     @State private var change: SelectionChange?
     /// A touch on the ruler: whether it has been held, and the range that it chooses, in ticks.
@@ -84,9 +83,8 @@ struct PianoRollView: View {
                 keyboard
                 #if os(macOS)
                 MouseArea(mouse: mouse) { menu(at: $0, grid: grid) }
-                #else
-                noteBar(grid: grid)
                 #endif
+                noteBar(grid: grid)
                 lyricField(grid: grid)
                 ruler
                 notices
@@ -404,15 +402,26 @@ struct PianoRollView: View {
 
     // MARK: Next to the notes
 
-    #if !os(macOS)
     @ViewBuilder
     private func noteBar(grid: CGSize) -> some View {
-        if drag == nil, pinchStart == nil, model.lyricIndex == nil, !model.isBarHidden, model.settings.tool != .drawPitch, grid.height >= 130,
+        if hasNoteBar, drag == nil, pinchStart == nil, model.lyricIndex == nil, !model.isBarHidden, model.settings.tool != .drawPitch, grid.height >= 130,
            let frame = barFrame(grid: grid) {
             NoteBar(model: model)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
                 .offset(x: Self.keyboardWidth + frame.minX, y: Self.rulerHeight + frame.minY)
+                #if os(macOS)
+                // Only text, which notes under it can be clicked through.
+                .allowsHitTesting(false)
+                #endif
         }
+    }
+
+    private var hasNoteBar: Bool {
+        #if os(macOS)
+        model.problem != nil
+        #else
+        true
+        #endif
     }
 
     private func barFrame(grid: CGSize) -> CGRect? {
@@ -437,7 +446,6 @@ struct PianoRollView: View {
         if model.status.isTempoWrong { frames.append(CGRect(x: grid.width - 380, y: 4 + 38 * CGFloat(frames.count), width: 380, height: 40)) }
         return frames
     }
-    #endif
 
     /// What is wrong with the song, at the top right.
     private var notices: some View {

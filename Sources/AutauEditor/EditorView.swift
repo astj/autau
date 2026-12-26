@@ -326,10 +326,6 @@ public struct EditorView: View {
             } else if model.player == nil, !model.status.isPlaying, !model.status.isPositionMissing, model.status.phraseCount > 0 {
                 Text("DAW を再生すると歌います（鍵盤や MIDI では鳴りません）")
             }
-            #if os(macOS)
-            // Elsewhere it is in the bar next to the note.
-            if let problem = model.problem { Text(problem).foregroundColor(.orange) }
-            #endif
             if let missing = model.status.missingRenderer {
                 Text("\(missing) はここでは使えないため、\(model.status.renderer.rawValue) で鳴らします。").foregroundColor(.orange)
             }

@@ -1,8 +1,9 @@
-#if canImport(SwiftUI) && !os(macOS)
+#if canImport(SwiftUI)
 import AutauCore
 import SwiftUI
 
-/// What can be done with the selected notes or pitch points, next to them. A Mac has a menu for it (`NoteMenu`).
+/// Next to the selected notes or pitch points: why one cannot be sung, and what can be done with them. A Mac has a menu
+/// for the latter (`NoteMenu`).
 struct NoteBar: View {
     @ObservedObject var model: EditorModel
 
@@ -10,10 +11,15 @@ struct NoteBar: View {
         VStack(alignment: .leading, spacing: 2) {
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").font(.caption).foregroundColor(.orange).padding(.horizontal, 8).padding(.top, 4)
+                    #if os(macOS)
+                    .padding(.bottom, 4)
+                    #endif
             }
+            #if !os(macOS)
             HStack(spacing: 0) {
                 if model.settings.tool == .pitchPoint { pitchButtons } else { noteButtons }
             }
+            #endif
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
@@ -22,6 +28,7 @@ struct NoteBar: View {
         .fixedSize()
     }
 
+    #if !os(macOS)
     @ViewBuilder
     private var noteButtons: some View {
         Button { model.editLyrics() } label: { Text("歌詞を編集").padding(.horizontal, 8).frame(height: 40).contentShape(Rectangle()) }
@@ -59,5 +66,6 @@ struct NoteBar: View {
             .accessibilityLabel(title)
             .help(title)
     }
+    #endif
 }
 #endif
