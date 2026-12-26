@@ -51,7 +51,7 @@ final class Workspace: ObservableObject {
         if let name = UserDefaults.standard.string(forKey: "song"), openSample(name) { return }
         refresh()
         openLast()
-        model.openScore = { [weak self] score in self?.add(score) }
+        model.openScore = { [weak self] score, singing in self?.add(score, singing: singing) }
         saving = model.$document.debounce(for: .seconds(1), scheduler: DispatchQueue.main).sink { [weak self] _ in self?.save() }
     }
 
@@ -103,10 +103,11 @@ final class Workspace: ObservableObject {
     }
 
     /// Makes a song that is sung like the one before.
-    func add(_ score: Score) {
+    func add(_ score: Score, singing: SongFile.Singing = .init()) {
         guard let library, save() else { return }
         var document = instrument.document
         document.score = score
+        document.take(singing)
         document.startBeat = 0
         attempt("曲を作れません") { open(try library.add(document)) }
         refresh()

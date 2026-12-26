@@ -187,6 +187,7 @@ struct USTXTests {
                  expressions: [.velocity: 140, .breath: 30]),
             Note(position: 960, duration: 240, tone: 62, lyric: "+~"),
         ])
+        #expect(song.singing == [SongFile.Singing(renderer: "WORLDLINE-R", usesLyricsAsAliases: false), SongFile.Singing()])
         #expect(song.parts[1].notes == [Note(position: 240, duration: 480, tone: 64, lyric: "ら")])
     }
 
@@ -262,6 +263,12 @@ struct USTXTests {
         #expect(Set(score.curves.keys) == [.dynamics, .voicing])
         let read = try JSONDecoder().decode(Score.self, from: JSONEncoder().encode(score))
         #expect(read == score)
+    }
+
+    @Test func readsWhatSings() throws {
+        let text = "ustx_version: '0.7'\ntracks:\n- phonemizer: OpenUtau.Core.DefaultPhonemizer\n  renderer_settings: {renderer: CLASSIC, resampler: hifisampler, wavtool: ''}\n"
+            + "voice_parts:\n- track_no: 0\n  notes:\n  - {position: 0, duration: 480, tone: 60, lyric: a}\n"
+        #expect(try USTX.parse(Data(text.utf8)).singing == [SongFile.Singing(renderer: "CLASSIC", resampler: "hifisampler", usesLyricsAsAliases: true)])
     }
 
     @Test func readsVoiceColors() throws {

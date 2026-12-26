@@ -76,7 +76,15 @@ enum USTX {
             }
             return score
         }
-        return SongFile.Song(parts: parts, omissions: omissions)
+        return SongFile.Song(parts: parts, omissions: omissions, singing: notes.keys.sorted().map { singing(of: track($0)) })
+    }
+
+    private static func singing(of track: YAML) -> SongFile.Singing {
+        func name(_ key: String) -> String? { track["renderer_settings"]?[key]?.text.flatMap { $0.trimmed.isEmpty ? nil : $0.trimmed } }
+        // Those for Japanese come to the same here, and there are none for other languages.
+        let phonemizer = track["phonemizer"]?.text ?? ""
+        let usesAliases: Bool? = phonemizer.hasSuffix("DefaultPhonemizer") ? true : phonemizer.contains("Japanese") ? false : nil
+        return SongFile.Singing(renderer: name("renderer"), resampler: name("resampler"), wavtool: name("wavtool"), usesLyricsAsAliases: usesAliases)
     }
 
     private static let expressions: [String: NoteExpression] = [

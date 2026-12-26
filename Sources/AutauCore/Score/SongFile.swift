@@ -10,6 +10,26 @@ public enum SongFile {
         /// At least one, each with a name.
         public var parts: [Score]
         public var omissions: Set<Omission> = []
+        /// What sings each of the parts, where the file says so.
+        public var singing: [Singing] = []
+
+        public func singing(ofPart index: Int) -> Singing { singing.indices.contains(index) ? singing[index] : Singing() }
+    }
+
+    /// How a part is to be sung, by OpenUtau's names. nil for what a file leaves open.
+    public struct Singing: Equatable, Sendable {
+        public var renderer: String?
+        public var resampler: String?
+        public var wavtool: String?
+        /// Whether lyrics are aliases of the voicebank as they are.
+        public var usesLyricsAsAliases: Bool?
+
+        public init(renderer: String? = nil, resampler: String? = nil, wavtool: String? = nil, usesLyricsAsAliases: Bool? = nil) {
+            self.renderer = renderer
+            self.resampler = resampler
+            self.wavtool = wavtool
+            self.usesLyricsAsAliases = usesLyricsAsAliases
+        }
     }
 
     /// What a file sets that has no place in a score.

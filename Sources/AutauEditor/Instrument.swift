@@ -22,6 +22,14 @@ public final class Instrument: @unchecked Sendable {
         public var startBeat = 0.0
 
         public init() {}
+
+        /// Goes by what a file says, and leaves the rest as it is.
+        public mutating func take(_ singing: SongFile.Singing) {
+            renderer = singing.renderer ?? renderer
+            resampler = singing.resampler ?? resampler
+            wavtool = singing.wavtool ?? wavtool
+            usesLyricsAsAliases = singing.usesLyricsAsAliases ?? usesLyricsAsAliases
+        }
     }
 
     /// What can make the sound, by OpenUtau's names and in its order.
@@ -158,6 +166,10 @@ public final class Instrument: @unchecked Sendable {
 
     public func setWavtool(_ wavtool: Renderer.Wavtool) {
         change { $0.wavtool = wavtool.rawValue }
+    }
+
+    public func setSinging(_ singing: SongFile.Singing) {
+        change { $0.take(singing) }
     }
 
     public func setScore(_ score: Score) {

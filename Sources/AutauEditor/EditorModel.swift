@@ -70,8 +70,9 @@ public final class EditorModel: ObservableObject {
     private(set) var pitchLines: [PitchLine]
     /// Those of a file that was opened, to choose from.
     @Published var parts: [Score] = []
+    private var singing: [SongFile.Singing] = []
     /// Takes songs that are read from files, where they should not replace this one.
-    public var openScore: ((Score) -> Void)?
+    public var openScore: ((Score, SongFile.Singing) -> Void)?
     /// What to do about a voicebank that is gone.
     public var voicebankAdvice = ""
     /// What to do about recordings that there is no memory to separate, for WORLDLINE-R1.1 or Hifisampler.
@@ -378,8 +379,9 @@ public final class EditorModel: ObservableObject {
             let song = try SongFile.load(contentsOf: url)
             message = ""
             if song.parts.count == 1 {
-                openPart(song.parts[0])
+                openPart(song.parts[0], singing: song.singing(ofPart: 0))
             } else {
+                singing = song.parts.indices.map(song.singing)
                 parts = song.parts
             }
             let omissions = SongFile.Omission.allCases.filter(song.omissions.contains).map(\.title)
@@ -391,13 +393,19 @@ public final class EditorModel: ObservableObject {
         }
     }
 
-    func openPart(_ score: Score) {
+    func openPart(at index: Int) {
+        guard parts.indices.contains(index) else { return }
+        openPart(parts[index], singing: singing[index])
+    }
+
+    func openPart(_ score: Score, singing: SongFile.Singing = .init()) {
         parts = []
         if let openScore {
-            openScore(score)
+            openScore(score, singing)
         } else {
             prepareForSong()
             // In order, as what synthesis says about notes goes by their indices.
+            instrument.setSinging(singing)
             instrument.setScore(score.limited)
             openedSongs += 1
             refresh()

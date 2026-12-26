@@ -294,8 +294,8 @@ private struct PartsView: View {
             }
             .padding()
             // Rows are still drawn when there are no parts any more, while this goes away.
-            List(Array(model.parts.enumerated()), id: \.offset) { _, part in
-                Button { model.openPart(part) } label: {
+            List(Array(model.parts.enumerated()), id: \.offset) { index, part in
+                Button { model.openPart(at: index) } label: {
                     HStack {
                         Text(part.name)
                         Spacer()
