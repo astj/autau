@@ -138,10 +138,12 @@ public struct EditorView: View {
             }
             .pickerStyle(.inline)
             if model.status.renderer == .classic {
-                SwiftUI.Picker("Wavtool", selection: Binding(get: { model.status.wavtool }, set: { model.setWavtool($0) })) {
-                    ForEach(Renderer.Wavtool.allCases, id: \.self) { Text($0.rawValue) }
+                // Pickers in menus show neither their name nor the title of a section around them.
+                Section("Wavtool") {
+                    ForEach(Renderer.Wavtool.allCases, id: \.self) { wavtool in
+                        Toggle(wavtool.rawValue, isOn: Binding(get: { model.status.wavtool == wavtool }, set: { _ in model.setWavtool(wavtool) }))
+                    }
                 }
-                .pickerStyle(.inline)
             }
             ForEach(model.instrument.renderers.compactMap(\.explanation), id: \.self) { Text($0) }
         } label: {
