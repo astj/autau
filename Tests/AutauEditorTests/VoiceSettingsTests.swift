@@ -11,11 +11,11 @@ struct VoiceSettingsTests {
 
     @Test func ofTheSong() {
         var content = content
-        #expect(content.value(of: .volume) == 100 && !content.isSet(.volume))
-        content.set(300, for: .volume)
+        #expect(content.value(of: .volume, for: .song) == 100 && !content.isSet(.volume, for: .song))
+        content.set(300, for: .volume, of: .song)
         #expect(content.score.defaultExpressions == [.volume: 200])
-        #expect(content.value(of: .volume) == 200 && content.isSet(.volume))
-        content.set(nil, for: .volume)
+        #expect(content.value(of: .volume, for: .song) == 200 && content.isSet(.volume, for: .song))
+        content.set(nil, for: .volume, of: .song)
         #expect(content == self.content)
         #expect(content.vibrato == nil)
         content.setVibrato(isOn: true)
@@ -24,28 +24,50 @@ struct VoiceSettingsTests {
 
     @Test func ofNotes() {
         var content = content
-        content.set(10, for: .gender)
+        // Nothing is selected.
+        content.set(50, for: .gender, of: .selection)
+        #expect(content == self.content)
+        content.set(10, for: .gender, of: .song)
         content.selection = [0, 1, 9]
-        #expect(content.value(of: .gender) == 10 && content.isSet(.gender))
-        content.set(-30, for: .gender)
+        #expect(content.value(of: .gender, for: .selection) == 10 && content.isSet(.gender, for: .selection))
+        content.set(-30, for: .gender, of: .selection)
         #expect(content.score.notes.map { $0.expressions[.gender] } == [-30, -30])
         #expect(content.score.defaultExpressions == [.gender: 10])
-        content.set(nil, for: .gender)
-        #expect(content.score.notes.map(\.expressions) == [[:], [:]] && !content.isSet(.gender))
-        #expect(content.value(of: .gender) == 10)
+        content.set(nil, for: .gender, of: .selection)
+        #expect(content.score.notes.map(\.expressions) == [[:], [:]] && !content.isSet(.gender, for: .selection))
+        #expect(content.value(of: .gender, for: .selection) == 10)
+        // Also with notes selected.
+        content.set(nil, for: .gender, of: .song)
+        #expect(content.score.defaultExpressions.isEmpty)
+    }
+
+    @Test func curvesBesides() {
+        var content = content
+        content.score[.gender] = DrawnCurve([.init(tick: 500, value: 0), .init(tick: 600, value: 30), .init(tick: 700, value: 0)])
+        content.selection = [0]
+        #expect(!content.hasCurve(for: .gender, target: .selection) && content.hasCurve(for: .gender, target: .song))
+        content.selection = [0, 1]
+        #expect(content.hasCurve(for: .gender, target: .selection) && !content.hasCurve(for: .tension, target: .song) && !content.hasCurve(for: .volume, target: .song))
+    }
+
+    @Test func kindsOfVoicebanks() {
+        let single = ["あ", "か", "a R"], joined = "かきくけこさしすせそたちつてとなにぬねの".flatMap { ["a \($0)", "i \($0)"] }
+        let consonants = ["k", "s", "t", "n", "m", "r"].flatMap { c in "aiueo".map { "\($0) \(c)" } }
+        #expect(VoiceChoices.kind(of: single) == "単独音")
+        #expect(VoiceChoices.kind(of: single + joined) == "連続音")
+        #expect(VoiceChoices.kind(of: single + consonants) == "CVVC")
     }
 
     @Test func voiceColor() {
         var content = content
-        content.setVoiceColor("強")
-        #expect(content.score.voiceColor == "強" && content.isVoiceColorSet)
+        content.setVoiceColor("強", of: .song)
+        #expect(content.score.voiceColor == "強" && content.isVoiceColorSet(for: .song))
         content.selection = [1]
-        #expect(content.voiceColor == "強" && !content.isVoiceColorSet)
-        content.setVoiceColor("")
-        #expect(content.voiceColor == "" && content.isVoiceColorSet && content.score.notes.map(\.voiceColor) == [nil, ""])
-        content.setVoiceColor(nil)
-        content.selection = []
-        content.setVoiceColor(nil)
+        #expect(content.voiceColor(for: .selection) == "強" && !content.isVoiceColorSet(for: .selection))
+        content.setVoiceColor("", of: .selection)
+        #expect(content.voiceColor(for: .selection) == "" && content.isVoiceColorSet(for: .selection) && content.score.notes.map(\.voiceColor) == [nil, ""])
+        content.setVoiceColor(nil, of: .selection)
+        content.setVoiceColor(nil, of: .song)
         #expect(content.score == self.content.score)
     }
 

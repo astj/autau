@@ -5,7 +5,7 @@ import Testing
 
 struct NoteEditingTests {
     private let layout = PianoRollLayout(pointsPerQuarter: 48, rowHeight: 20)
-    private var settings = EditorSettings(step: .sixteenth)
+    private var settings = EditorSettings(grid: .sixteenth)
 
     /// Three quarters, with a rest before the last.
     private let content = EditorContent(score: Score(notes: [
@@ -39,7 +39,7 @@ struct NoteEditingTests {
         #expect(selected?.tapped(at: point(100, 60), layout: layout, settings: settings) == .editLyric(0))
         #expect(tapped(selected!, point(600, 62), settings)?.selection == [1])
         #expect(tapped(selected!, point(100, 70), settings)?.selection == [])
-        settings.tool = .range
+        settings.selectsSeveral = true
         let both = tapped(selected!, point(600, 62), settings)
         #expect(both?.selection == [0, 1])
         #expect(tapped(both!, point(100, 60), settings)?.selection == [1])
@@ -85,7 +85,7 @@ struct NoteEditingTests {
         #expect(drag.content(at: point(130, 62)).score.notes[0].position == 7)
         #expect(drag.content(at: point(200, 62)).score.notes[0].position == 120)
         var settings = settings
-        settings.step = .free
+        settings.isSnapOn = false
         #expect(NoteDrag(from: point(100, 60), content: content, layout: layout, settings: settings).content(at: point(110, 60)).score.notes[0].position == 17)
     }
 
@@ -124,6 +124,57 @@ struct NoteEditingTests {
         #expect(content == self.content)
         content.selection = [9]
         #expect(content.copied.isEmpty)
+    }
+
+    @Test func aRangeMayBeginOnANote() {
+        let drag = NoteDrag(rangeFrom: point(100, 60), content: content, layout: layout, settings: settings)
+        #expect(drag.content(at: point(500, 62)).selection == [0, 1] && drag.content(at: point(500, 62)).score == content.score)
+    }
+
+    @Test func tonesOfDrags() {
+        let move = NoteDrag(from: point(100, 60), content: content, layout: layout, settings: settings)
+        #expect(move.tone(at: point(100, 63)) == 63 && move.selection == [0])
+        #expect(NoteDrag(from: point(470, 60), content: content, layout: layout, settings: settings).tone(at: point(100, 63)) == nil)
+    }
+
+    @Test func splitting() {
+        var content = content
+        content.score.notes[0].vibrato = .usual
+        content.selection = [0, 2]
+        #expect(content.canSplitSelection(at: 0, step: .eighth))
+        // One where the cursor is, and the other in the middle.
+        content.splitSelection(at: 1560, step: .eighth)
+        #expect(content.score.notes.map(\.position) == [0, 240, 480, 1440, 1560])
+        #expect(content.score.notes.map(\.duration) == [240, 240, 480, 120, 360])
+        #expect(content.score.notes.map(\.lyric) == ["か", "+", "え", "る", "+"])
+        #expect(content.score.notes[0].vibrato.length == 0 && content.score.notes[1].vibrato == .usual)
+        #expect(content.selection == [0, 1, 3, 4])
+        content.score.notes[0].duration = 15
+        content.selection = [0]
+        let short = content
+        content.splitSelection(at: 5, step: .eighth)
+        #expect(content == short && !content.canSplitSelection(at: 5, step: .eighth))
+    }
+
+    @Test func keys() {
+        var content = content
+        content.selectNeighbour(isNext: false, extends: false)
+        #expect(content.selection == [0])
+        content.selectNeighbour(isNext: false, extends: false)
+        #expect(content.selection == [0])
+        content.selectNeighbour(isNext: true, extends: true)
+        #expect(content.selection == [0, 1])
+        content.transpose(by: 12)
+        content.moveSelection(by: 1, step: .sixteenth)
+        #expect(content.score.notes.map(\.tone) == [72, 74, 64] && content.score.notes.map(\.position) == [120, 600, 1440])
+        content.resizeSelection(by: -9, step: .sixteenth)
+        #expect(content.score.notes.map(\.duration) == [120, 120, 480])
+        content.selection = [2]
+        content.selectNeighbour(isNext: true, extends: false)
+        #expect(content.selection == [2])
+        var empty = EditorContent(score: Score())
+        empty.selectNeighbour(isNext: true, extends: false)
+        #expect(empty.selection.isEmpty)
     }
 
     @Test func lyrics() {

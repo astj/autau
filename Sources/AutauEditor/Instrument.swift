@@ -57,10 +57,10 @@ public final class Instrument: @unchecked Sendable {
             }
         }
 
-        /// What can be drawn that changes the sound, and the phonemes.
+        /// What can be drawn that changes the sound.
         /// - Parameter resampler: what CLASSIC uses.
-        func lanes(resampler: ResamplerName) -> [LaneKind] {
-            self == .classic && resampler == .hifisampler ? LaneKind.allCases : LaneKind.allCases.filter { $0 != .curve(.growl) }
+        func curves(resampler: ResamplerName) -> [CurveExpression] {
+            CurveExpression.allCases.filter { $0 != .growl || (self == .classic && resampler == .hifisampler) }
         }
     }
 
@@ -108,6 +108,8 @@ public final class Instrument: @unchecked Sendable {
         var score: Score
         /// How the song was sung, where another one took its place. Choosing that by hand is not a step.
         var singing: SongFile.Singing?
+        /// The notes that were selected then, by index.
+        var selection: IndexSet = []
     }
     private static let undoLimit = 200
     /// Counts the times a voicebank was asked for; only the last one matters.
@@ -188,9 +190,10 @@ public final class Instrument: @unchecked Sendable {
     }
 
     /// Another song in place of this one, with how it is to be sung. One step to undo.
-    public func setSong(_ score: Score, singing: SongFile.Singing) {
+    /// - Parameter selection: the notes that are selected, for coming back.
+    public func setSong(_ score: Score, singing: SongFile.Singing, selection: IndexSet = []) {
         change { document in
-            push(Step(score: document.score, singing: document.singing))
+            push(Step(score: document.score, singing: document.singing, selection: selection))
             document.score = score
             document.take(singing)
         }
@@ -203,32 +206,43 @@ public final class Instrument: @unchecked Sendable {
         redoStack = []
     }
 
-    /// With the lock held. Goes to the last step of a stack, and leaves the way back on the other one.
-    private func go(to stack: inout [Step], from other: inout [Step], _ document: inout Document) {
-        guard let step = stack.popLast() else { return }
-        other.append(Step(score: document.score, singing: step.singing.map { _ in document.singing }))
+    /// With the lock held. Goes to the last step of a stack, and leaves the way back on the other one. Gives the notes
+    /// that were selected there.
+    private func go(to stack: inout [Step], from other: inout [Step], _ document: inout Document, selection: IndexSet) -> IndexSet {
+        guard let step = stack.popLast() else { return selection }
+        other.append(Step(score: document.score, singing: step.singing.map { _ in document.singing }, selection: selection))
         document.score = step.score
         if let singing = step.singing { document.singing = singing }
+        return step.selection
     }
 
     /// Changes the score in a way that can be undone.
-    public func editScore(_ body: (inout Score) -> Void) {
+    /// - Parameter selection: the notes that are selected before, for coming back.
+    public func editScore(selection: IndexSet = [], _ body: (inout Score) -> Void) {
         change { document in
             let old = document.score
             body(&document.score)
-            if document.score != old { push(Step(score: old)) }
+            if document.score != old { push(Step(score: old, selection: selection)) }
         }
     }
 
     public var canUndo: Bool { lock.withLock { !undoStack.isEmpty } }
     public var canRedo: Bool { lock.withLock { !redoStack.isEmpty } }
 
-    public func undo() {
-        change { go(to: &undoStack, from: &redoStack, &$0) }
+    /// - Parameter selection: the notes that are selected now.
+    /// - Returns: those that were selected in the score that comes back.
+    @discardableResult
+    public func undo(selection: IndexSet = []) -> IndexSet {
+        var selection = selection
+        change { selection = go(to: &undoStack, from: &redoStack, &$0, selection: selection) }
+        return selection
     }
 
-    public func redo() {
-        change { go(to: &redoStack, from: &undoStack, &$0) }
+    @discardableResult
+    public func redo(selection: IndexSet = []) -> IndexSet {
+        var selection = selection
+        change { selection = go(to: &redoStack, from: &undoStack, &$0, selection: selection) }
+        return selection
     }
 
     /// Not a step to undo, and undoing keeps it.

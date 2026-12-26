@@ -3,7 +3,7 @@ import Foundation
 
 /// What a touch on the piano roll does.
 enum EditorTool: CaseIterable, Sendable {
-    case select, draw, range, pitchPoint, drawPitch
+    case select, draw, pitchPoint, drawPitch
 }
 
 /// What the tool for drawing pitch does.
@@ -17,6 +17,11 @@ enum GridStep: Int, CaseIterable, Sendable {
 
     func rounded(_ tick: Double) -> Int { Int((tick / Double(rawValue)).rounded()) * rawValue }
     func roundedDown(_ tick: Double) -> Int { Int((tick / Double(rawValue)).rounded(.down)) * rawValue }
+
+    /// The finest that is easy to tell apart at a zoom.
+    static func fitting(_ layout: PianoRollLayout) -> GridStep {
+        [.thirtySecond, .sixteenth, .eighth].first { layout.x(ofTick: Double($0.rawValue)) >= 20 } ?? .quarter
+    }
 }
 
 struct NoteHit: Equatable {
@@ -49,18 +54,49 @@ extension PianoRollLayout {
 /// How notes are edited at the moment.
 struct EditorSettings: Equatable {
     var tool = EditorTool.select
-    var step = GridStep.eighth
-    /// Of notes that are drawn with a tap.
-    var noteLength = 480
+    /// Whether taps with the tool for selecting add up, and any drag selects.
+    var selectsSeveral = false
+    /// nil goes by the zoom.
+    var grid: GridStep? = .eighth
+    /// What fits the zoom.
+    var fittingGrid = GridStep.eighth
+    var isSnapOn = true
+    /// Of notes that are drawn with a tap; nil for one step of the grid.
+    var noteLength: Int? = 480
     var pitchPen = PitchPen.draw
     /// Whether a drawn pitch is all there is, instead of having the vibrato on top.
     var overwritesPitch = false
-    var isLaneShown = false
-    /// What was picked for the lane, also while the renderer does not have it.
-    var lane = LaneKind.phonemes
-    /// For the curves in the lane.
-    var lanePen = PitchPen.draw
+    var arePhonemesShown = true
+    var areExpressionsShown = false
+    var isPropertiesShown = false
+    /// Whether the properties are those that notes have when they do not have their own.
+    var showsDefaults = false
+    /// What was picked for the panel of expressions, also while the renderer does not have it.
+    var expression = CurveExpression.dynamics
+    /// Shown behind it.
+    var lastExpression: CurveExpression?
+    var expressionHeight: CGFloat = 140
+    /// For the curves in that panel.
+    var curvePen = PitchPen.draw
+    var isPitchShown = true
+    var isVibratoShown = true
     static let lyric = "あ"
+    /// Continues the note before, as in OpenUtau.
+    static let splitLyric = "+"
+
+    /// The width of the grid, whether or not notes keep to it.
+    var gridStep: GridStep { grid ?? fittingGrid }
+    /// What notes keep to.
+    var step: GridStep { isSnapOn ? gridStep : .free }
+    var drawnLength: Int { noteLength ?? gridStep.rawValue }
+    /// Whether one finger selects anywhere, instead of scrolling.
+    var isSelectingSeveral: Bool { tool == .select && selectsSeveral }
+
+    mutating func show(_ expression: CurveExpression) {
+        guard expression != self.expression else { return }
+        lastExpression = self.expression
+        self.expression = expression
+    }
 }
 
 /// What is edited: the notes, and which of them are selected.
@@ -80,7 +116,7 @@ extension EditorContent {
     func tapped(at point: CGPoint, layout: PianoRollLayout, settings: EditorSettings) -> TapResult {
         var result = self
         if let index = layout.hit(at: point, in: score.notes)?.index {
-            if settings.tool == .range {
+            if settings.isSelectingSeveral {
                 result.selection.formSymmetricDifference([index])
             } else if selection == [index] {
                 return .editLyric(index)
@@ -89,7 +125,7 @@ extension EditorContent {
             }
         } else if settings.tool == .draw {
             let start = max(0, settings.step.roundedDown(layout.tick(atX: point.x)))
-            result.draw(from: start, to: start + settings.noteLength, tone: layout.tone(atY: point.y))
+            result.draw(from: start, to: start + settings.drawnLength, tone: layout.tone(atY: point.y))
         } else {
             result.selection = []
         }
@@ -111,6 +147,74 @@ extension EditorContent {
         score.removeNotes(at: selection)
         pitchPoint = nil
         selection = []
+    }
+
+    /// Splits each selected note at a place in it, or else in the middle. What follows continues it, with its vibrato.
+    mutating func splitSelection(at tick: Int, step: GridStep) {
+        var selected = IndexSet()
+        for old in selection.filter(score.notes.indices.contains).reversed() {
+            let note = score.notes[old]
+            guard let place = Self.split(of: note, at: tick, step: step) else {
+                selected.insert(old)
+                continue
+            }
+            var end = note
+            end.position = place
+            end.duration = note.end - place
+            end.lyric = EditorSettings.splitLyric
+            end.pitchPoints = PitchPoint.defaults
+            end.snapsFirstPitchPoint = true
+            end.phonemeChanges = []
+            score.setDuration(place - note.position, ofNoteAt: old)
+            score.notes[old].vibrato = Vibrato()
+            score.notes.insert(end, at: old + 1)
+            // Those after it, which were there first, move on.
+            selected = IndexSet(selected.map { $0 + 1 }).union([old, old + 1])
+        }
+        pitchPoint = nil
+        selection = selected
+    }
+
+    func canSplitSelection(at tick: Int, step: GridStep) -> Bool {
+        selection.contains { score.notes.indices.contains($0) && Self.split(of: score.notes[$0], at: tick, step: step) != nil }
+    }
+
+    private static func split(of note: Note, at tick: Int, step: GridStep) -> Int? {
+        // Notes from files may be of any length.
+        guard note.duration >= 2 * Score.shortestNote else { return nil }
+        let inside = note.position + Score.shortestNote...note.end - Score.shortestNote
+        if inside.contains(tick) { return tick }
+        let middle = step.rounded(Double(note.position) + Double(note.duration) / 2)
+        return inside.contains(middle) ? middle : note.position + note.duration / 2
+    }
+
+    // MARK: By keys
+
+    mutating func transpose(by tones: Int) {
+        selection = score.moveNotes(at: selection, tones: tones)
+    }
+
+    mutating func moveSelection(by steps: Int, step: GridStep) {
+        selection = score.moveNotes(at: selection, ticks: steps * step.rawValue)
+    }
+
+    mutating func resizeSelection(by steps: Int, step: GridStep) {
+        for index in selection where score.notes.indices.contains(index) {
+            let duration = score.notes[index].duration
+            score.setDuration(max(min(duration, step.rawValue), duration + steps * step.rawValue), ofNoteAt: index)
+        }
+    }
+
+    /// Goes to the note after the selected ones, or before them; without any, to the first.
+    mutating func selectNeighbour(isNext: Bool, extends: Bool) {
+        pitchPoint = nil
+        guard let first = selection.first, let last = selection.last else {
+            selection = score.notes.isEmpty ? [] : [0]
+            return
+        }
+        let index = min(max(isNext ? last + 1 : first - 1, 0), score.notes.count - 1)
+        guard index >= 0 else { return }
+        selection = extends ? selection.union([index]) : [index]
     }
 
     /// The selected notes, from tick 0 on.
@@ -177,13 +281,33 @@ struct NoteDrag {
         var content = content
         if let hit = layout.hit(at: start, in: content.score.notes) {
             if !content.selection.contains(hit.index) {
-                content.selection = settings.tool == .range ? content.selection.union([hit.index]) : [hit.index]
+                content.selection = settings.isSelectingSeveral ? content.selection.union([hit.index]) : [hit.index]
             }
             kind = hit.part == .end ? .resize(hit.index) : .move(hit.index)
         } else {
             kind = settings.tool == .draw ? .draw : .range
         }
         self.content = content
+    }
+
+    /// Selects with a rectangle, also when it begins on a note.
+    init(rangeFrom start: CGPoint, content: EditorContent, layout: PianoRollLayout, settings: EditorSettings) {
+        (self.start, self.content, self.layout, self.settings) = (start, content, layout, settings)
+        kind = .range
+    }
+
+    /// The note that the drag has hold of.
+    var selection: IndexSet { content.selection }
+
+    /// The tone of that note, for hearing it.
+    func tone(at point: CGPoint) -> Int? {
+        switch kind {
+        case .move(let index):
+            let tone = content.score.notes[index].tone + layout.tone(atY: point.y) - layout.tone(atY: start.y)
+            return min(max(tone, PianoRollLayout.tones.lowerBound), PianoRollLayout.tones.upperBound)
+        case .draw: return layout.tone(atY: start.y)
+        case .resize, .range: return nil
+        }
     }
 
     /// The rectangle that selects notes, if this drag does.

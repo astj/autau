@@ -4,7 +4,7 @@ import Testing
 @testable import AutauEditor
 
 struct PianoRollLayoutTests {
-    private var layout = PianoRollLayout(pointsPerQuarter: 48)
+    private var layout = PianoRollLayout(pointsPerQuarter: 48, rowHeight: 20)
 
     @Test func positionsGoBothWays() {
         for tick in [0.0, 1, 480, 12345] {
@@ -44,6 +44,47 @@ struct PianoRollLayoutTests {
         #expect(zip(positions, positions.dropFirst()).allSatisfy { $1 - $0 >= 10 })
         let numbers = lines.filter { $0.barNumber != nil }.map { layout.x(ofTick: Double($0.tick)) }
         #expect(zip(numbers, numbers.dropFirst()).allSatisfy { $1 - $0 >= 44 })
+    }
+
+    @Test func linesOfTheGrid() {
+        #expect(layout.lines(from: 0, to: 48, grid: .eighthTriplet).map(\.tick) == [0, 160, 320, 480])
+        #expect(layout.lines(from: 0, to: 48, grid: .quarter).map(\.tick) == [0, 480])
+        // Where there is no room for it, only beats.
+        #expect(layout.lines(from: 0, to: 48, grid: .thirtySecond).map(\.tick) == [0, 480])
+        var wide = layout
+        wide.pointsPerQuarter = 240
+        #expect(GridStep.fitting(layout) == .eighth && GridStep.fitting(wide) == .thirtySecond)
+        wide.pointsPerQuarter = 10
+        #expect(GridStep.fitting(wide) == .quarter)
+    }
+
+    @Test func barsNextToNotes() {
+        let size = CGSize(width: 300, height: 44), room = CGRect(x: 0, y: 0, width: 1000, height: 400)
+        let note = CGRect(x: 400, y: 200, width: 50, height: 28)
+        func frame(_ selected: [CGRect], _ others: [CGRect] = [], below: CGFloat = 0) -> CGRect? {
+            PianoRollLayout.barFrame(size: size, selected: selected, notes: selected + others, room: room, below: below)
+        }
+        #expect(frame([]) == nil && frame([note.offsetBy(dx: 0, dy: 500)]) == nil)
+        let above = frame([note])!
+        #expect(above.maxY <= note.minY && above.maxY > note.minY - 16 && abs(above.midX - note.midX) < 1)
+        // Neither on the note next to it nor out of sight.
+        let next = CGRect(x: 450, y: 150, width: 50, height: 28)
+        #expect(!frame([note], [next])!.intersects(next) && !frame([note], [next])!.intersects(note))
+        let high = CGRect(x: 0, y: 10, width: 50, height: 28)
+        #expect(frame([high], below: 40)!.minY >= high.maxY + 40 && frame([high])!.minX >= 0)
+        // Notes everywhere.
+        let all = (0..<15).map { CGRect(x: 0, y: CGFloat($0) * 28, width: 1000, height: 28) }
+        #expect(room.contains(frame([all[7]], all)!))
+    }
+
+    @Test func panels() {
+        var settings = EditorSettings()
+        #expect(RollPanels(height: 600, settings: settings).arePhonemesShown && RollPanels(height: 600, settings: settings).expressionHeight == nil)
+        #expect(!RollPanels(height: 250, settings: settings).arePhonemesShown)
+        settings.areExpressionsShown = true
+        settings.expressionHeight = 1000
+        #expect(RollPanels(height: 600, settings: settings).expressionHeight == 400 && !RollPanels(height: 600, settings: settings).arePhonemesShown)
+        #expect(RollPanels(height: 200, settings: settings).expressionHeight == 110 && RollPanels(height: 180, settings: settings).expressionHeight == nil)
     }
 
     @Test func startsAtTheMelody() {

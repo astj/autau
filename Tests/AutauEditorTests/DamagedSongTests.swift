@@ -34,7 +34,18 @@ struct DamagedSongTests {
         var stroke = PitchStroke(from: CGPoint(x: 10, y: 1000), content: content, layout: layout, settings: EditorSettings(tool: .drawPitch))
         _ = stroke.content(at: CGPoint(x: 90, y: 1100))
         content.paste(content.copied, at: 480)
-        content.set(10, for: .breath)
+        content.set(10, for: .breath, of: .selection)
+        for index in content.score.notes.indices {
+            let place = layout.vibratoHandles(of: content.score.notes[index]).first?.position ?? .zero
+            content.selection = [index]
+            _ = VibratoDrag(from: place, content: content, layout: layout)?.content(at: CGPoint(x: 300, y: 200))
+        }
+        content.selection = IndexSet(content.score.notes.indices)
+        content.splitSelection(at: 600, step: .eighth)
+        content.resizeSelection(by: 1, step: .eighth)
+        content.moveSelection(by: -1, step: .eighth)
+        _ = PianoRollLayout.barFrame(size: CGSize(width: 300, height: 44), selected: content.score.notes.map(layout.frame), notes: [],
+                                     room: CGRect(x: 0, y: 0, width: 1000, height: 400))
         content.score.moveNotes(at: content.selection, ticks: 240, tones: 1)
         content.score.setTempo(100, at: 0)
         _ = try Instrument.savedState(of: document)

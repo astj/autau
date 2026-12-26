@@ -26,7 +26,9 @@ public struct EditorView: View {
     @State private var isPicking = false
     @State private var picker = Picker.song
     @State private var isShowingSettings = false
+    @State private var isShowingTempos = false
     @State private var size = CGSize.zero
+    @State private var rollHeight: CGFloat = 0
 
     public init(model: EditorModel, actions: EditorActions = EditorActions()) {
         self.model = model
@@ -37,29 +39,50 @@ public struct EditorView: View {
         VStack(spacing: 0) {
             // The same views in either, so that what they have open stays when the keyboard makes it low.
             (isLow ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))) {
-                toolbar
-                    .labelStyle(ToolbarLabelStyle(isIconOnly: isLow))
-                    .fixedSize(horizontal: isLow, vertical: false)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, isLow ? 4 : 8)
+                // Scrolls where both share a row, which may be too short for them.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    toolbar
+                        .labelStyle(ToolbarLabelStyle(isIconOnly: isLow))
+                        .padding(.horizontal, 12)
+                        .frame(width: isLow ? nil : size.width)
+                        .frame(maxHeight: .infinity)
+                }
+                .scrollDisabled(!isLow)
+                .frame(height: isLow ? 40 : 50)
                 Divider().frame(maxHeight: isLow ? 36 : nil)
-                EditorTools(model: model, isTyping: isShowingSettings)
+                EditorTools(model: model, isNarrow: isLow || size.width < 900, isLow: isLow,
+                            hasRoomForPhonemes: RollPanels.hasRoomForPhonemes(rollHeight, settings: model.settings),
+                            hasRoomForExpressions: RollPanels.hasRoomForExpressions(rollHeight))
             }
             Divider()
-            PianoRollView(model: model, layout: $layout)
-                .overlay {
-                    if let unread = model.status.unread {
-                        unreadSong(unread)
-                    } else if model.document.score.notes.isEmpty, model.settings.tool != .draw {
-                        emptySong
+            (hasPropertiesBelow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
+                PianoRollView(model: model, layout: $layout)
+                    .overlay {
+                        if let unread = model.status.unread {
+                            unreadSong(unread)
+                        } else if model.document.score.notes.isEmpty, model.settings.tool != .draw {
+                            emptySong
+                        }
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rollHeight = $0 }
+                // Not where the keyboard leaves no room for both, unless it is for a value here.
+                if model.settings.isPropertiesShown, !hasPropertiesBelow || size.height >= 500 || model.isTyping {
+                    Divider()
+                    VoiceView(model: model)
+                        .frame(maxWidth: hasPropertiesBelow ? .infinity : 300, maxHeight: hasPropertiesBelow ? size.height * 0.45 : .infinity)
                 }
+            }
             Divider()
             statusBar
                 .padding(.horizontal, 12)
-                .padding(.vertical, isLow ? 2 : 5)
+                .frame(height: isLow ? 20 : 26)
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .background { EditorKeys(model: model, layout: $layout) }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { new in
+            // Two octaves should fit.
+            if size == .zero, new.height < 480 { layout.rowHeight = 20 }
+            size = new
+        }
         #if os(macOS)
         // On an iPad the keyboard leaves less.
         .frame(minWidth: 560, minHeight: 360)
@@ -71,6 +94,9 @@ public struct EditorView: View {
             }
         }
         .sheet(isPresented: Binding(get: { !model.parts.isEmpty }, set: { if !$0 { model.parts = [] } })) { PartsView(model: model) }
+        .sheet(isPresented: $model.isEditingLyrics) { LyricsView(model: model) }
+        // Not on the strip of phonemes, which goes away for the keyboard.
+        .modifier(AliasAlert(model: model))
         .fileImporter(isPresented: $isPicking, allowedContentTypes: pickedTypes) { result in
             guard case .success(let url) = result else { return }
             switch picker {
@@ -79,6 +105,9 @@ public struct EditorView: View {
             }
         }
     }
+
+    /// Beside the piano roll there would be too little left for it.
+    private var hasPropertiesBelow: Bool { size.width < 760 }
 
     /// In a low part of a host's window, where two rows of tools would leave little for the notes.
     private var isLow: Bool { size.height < 380 && size.width >= 760 }
@@ -96,37 +125,87 @@ public struct EditorView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if model.player != nil {
-                Button { model.togglePlaying() } label: {
-                    Image(systemName: model.status.isPlaying ? "stop.fill" : "play.fill").frame(width: 20)
-                }
-                // Not while typing, where the space bar converts to kanji.
-                .keyboardShortcut(shortcut(.space, modifiers: []))
-                .disabled(model.document.score.notes.isEmpty)
-                .accessibilityLabel(model.status.isPlaying ? "停止" : "再生")
+                button(model.status.isPlaying ? "停止" : "再生", model.status.isPlaying ? "stop.fill" : "play.fill") { model.togglePlaying() }
+                    .disabled(model.document.score.notes.isEmpty)
+                toggle("ループ再生", "repeat", "ルーラーを長押ししてからなぞると、繰り返す範囲を決められます。決めていないときは曲全体です。",
+                       isOn: Binding(get: { model.isLooping }, set: { model.setLooping($0) }))
+                toggle("メトロノーム", "metronome", "再生中に、4 分音符ごとに鳴らします。", isOn: $model.isMetronomeOn)
             }
-            Button { actions.showVoicebanks?() ?? pick(.voicebank) } label: {
-                Label(model.status.voicebank, systemImage: "waveform").lineLimit(1)
-            }
-            .accessibilityLabel("音源を選ぶ: \(model.status.voicebank)")
+            position
             Button { actions.showSongs?() ?? pick(.song) } label: {
                 Label(songTitle, systemImage: "music.note").lineLimit(1)
             }
             .accessibilityLabel("曲: \(songTitle)")
-            if model.instrument.renderers.count > 1 || model.status.missingRenderer != nil { rendererMenu }
+            Button { actions.showVoicebanks?() ?? pick(.voicebank) } label: {
+                Label(model.status.voicebank, systemImage: "waveform").lineLimit(1)
+            }
+            .accessibilityLabel("音源を選ぶ: \(model.status.voicebank)")
+            // Where all have no room, the names that the user gave go first.
+            Group {
+                phonemizerMenu
+                if model.instrument.renderers.count > 1 || model.status.missingRenderer != nil { rendererMenu }
+            }
+            .labelStyle(ToolbarLabelStyle(isIconOnly: size.width < 900 || isLow))
+            Spacer(minLength: 0)
+            button("元に戻す", "arrow.uturn.backward") { model.undo() }.disabled(!model.status.canUndo)
+            button("やり直す", "arrow.uturn.forward") { model.redo() }.disabled(!model.status.canRedo)
+            #if os(macOS)
+            // For a mouse, which cannot pinch.
+            button("縮小", "minus.magnifyingglass") { layout.pointsPerQuarter /= 1.5 }
+            button("拡大", "plus.magnifyingglass") { layout.pointsPerQuarter *= 1.5 }
+            #endif
             if let export = actions.export {
                 button("wav を書き出す", "square.and.arrow.up", action: export).disabled(model.document.score.notes.isEmpty)
             }
-            Spacer(minLength: 0)
-            button("元に戻す", "arrow.uturn.backward") { model.undo() }.keyboardShortcut(shortcut("z")).disabled(!model.status.canUndo)
-            button("やり直す", "arrow.uturn.forward") { model.redo() }.keyboardShortcut(shortcut("z", modifiers: [.command, .shift])).disabled(!model.status.canRedo)
-            button("縮小", "minus.magnifyingglass") { layout.pointsPerQuarter /= 1.5 }
-            button("拡大", "plus.magnifyingglass") { layout.pointsPerQuarter *= 1.5 }
-            button("設定", "slider.horizontal.3") { isShowingSettings = true }
+            button("設定", "gearshape") { isShowingSettings = true }
                 .popover(isPresented: $isShowingSettings) { SettingsView(model: model) }
         }
         .buttonStyle(.bordered)
+    }
+
+    private var position: some View {
+        Button { isShowingTempos = true } label: {
+            TimelineView(.animation(minimumInterval: 0.1, paused: !model.status.isPlaying && model.player != nil)) { _ in
+                let seconds = model.playhead, tick = model.timeAxis.tick(atMilliseconds: seconds * 1000)
+                let bpm = model.document.score.tempos.last { $0.position <= tick }?.bpm ?? model.document.score.tempos.first?.bpm ?? 120
+                HStack(spacing: 8) {
+                    Text(Self.time(seconds)).frame(minWidth: 50, alignment: .trailing)
+                    Text("♩=" + String(format: "%.2f", bpm)).foregroundColor(.secondary)
+                }
+                .monospacedDigit()
+                .fixedSize()
+            }
+        }
+        .popover(isPresented: $isShowingTempos) { TempoList(model: model) }
+        .accessibilityLabel("再生位置とテンポ")
+        .help("テンポを変えます。")
+    }
+
+    private func toggle(_ title: String, _ image: String, _ explanation: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) { Image(systemName: image) }
+            .toggleStyle(.button)
+            .accessibilityLabel(title)
+            .accessibilityHint(explanation)
+            .help("\(title)。\(explanation)")
+    }
+
+    /// What makes aliases of lyrics.
+    private var phonemizerMenu: some View {
+        let isDefault = model.document.usesLyricsAsAliases, kind = model.status.choices.kind
+        return Menu {
+            SwiftUI.Picker("Phonemizer", selection: Binding(get: { isDefault }, set: { model.setUsesLyricsAsAliases($0) })) {
+                Text(kind.isEmpty ? "自動" : "自動（この音源: \(kind)）").tag(false)
+                Text("Default（歌詞をエイリアスとしてそのまま使う）").tag(true)
+            }
+            .pickerStyle(.inline)
+            Text("自動は、音源の録音に合わせて、日本語の歌詞からエイリアスを選びます。")
+        } label: {
+            Label(isDefault ? "Default" : kind.isEmpty ? "自動" : "自動: \(kind)", systemImage: "character.book.closed.ja").lineLimit(1)
+        }
+        .accessibilityLabel("Phonemizer: \(isDefault ? "Default" : "自動 \(kind)")")
+        .help("Phonemizer（歌詞から音素を作る方法）を選びます。")
     }
 
     /// As in the head of a track in OpenUtau.
@@ -156,7 +235,7 @@ public struct EditorView: View {
             if let explanation { Text(explanation) }
         } label: {
             // The names differ at their ends.
-            Label(model.status.renderer.rawValue, systemImage: "gearshape").lineLimit(1).truncationMode(.head)
+            Label(model.status.renderer.rawValue, systemImage: "cpu").lineLimit(1).truncationMode(.head)
         }
         .accessibilityLabel("レンダラー: \(model.status.renderer.rawValue)")
         .help("レンダラー（合成方法）を選びます。")
@@ -171,11 +250,6 @@ public struct EditorView: View {
         }
     }
 
-    /// Not while text is typed, where these keys are for the text.
-    private func shortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> KeyboardShortcut? {
-        isShowingSettings || model.lyricIndex != nil ? nil : KeyboardShortcut(key, modifiers: modifiers)
-    }
-
     private func button(_ title: String, _ image: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: image) }
             .accessibilityLabel(title)
@@ -188,9 +262,12 @@ public struct EditorView: View {
 
     private var emptySong: some View {
         VStack(spacing: 10) {
-            Text("曲がありません").font(.headline)
+            Text("音符がありません").font(.headline)
             Button("ペンツールで書く") { model.settings.tool = .draw }
-            Button("UST / USTX / MIDI を開く…") { pick(.song) }
+            Button("曲を開く（UST / USTX / MIDI）") { pick(.song) }
+            if model.status.isVoicebankMissing, let showVoicebanks = actions.showVoicebanks {
+                Button("音源をインストール", action: showVoicebanks)
+            }
         }
         .padding(20)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -220,21 +297,15 @@ public struct EditorView: View {
                     Text("DAW から再生位置が届かないため、鳴らせません。").foregroundColor(.orange)
                 }
             }
-            TimelineView(.animation(minimumInterval: 0.1, paused: !model.status.isPlaying && model.player != nil)) { _ in
-                Text(Self.time(model.playhead)).monospacedDigit()
-            }
             if model.status.unread != nil {
                 Text("保存されていた曲を開けません").foregroundColor(.orange)
             } else if model.status.isVoicebankMissing {
                 Text("音源を選ぶと鳴らせます")
             } else if model.status.finishedCount < model.status.phraseCount {
                 ProgressView(value: Double(model.status.finishedCount), total: Double(model.status.phraseCount)).frame(width: 80)
-                Text("合成中 \(model.status.finishedCount) / \(model.status.phraseCount) フレーズ").monospacedDigit()
-            } else {
-                Text("合成済み \(model.status.phraseCount) フレーズ").monospacedDigit()
-                if model.player == nil, !model.status.isPlaying, !model.status.isPositionMissing, model.status.phraseCount > 0 {
-                    Text("DAW を再生すると歌います（鍵盤や MIDI では鳴りません）")
-                }
+                Text("レンダリング中 \(model.status.finishedCount) / \(model.status.phraseCount) フレーズ").monospacedDigit()
+            } else if model.player == nil, !model.status.isPlaying, !model.status.isPositionMissing, model.status.phraseCount > 0 {
+                Text("DAW を再生すると歌います（鍵盤や MIDI では鳴りません）")
             }
             if let missing = model.status.missingRenderer {
                 Text("\(missing) はここでは使えないため、\(model.status.renderer.rawValue) で鳴らします。").foregroundColor(.orange)
@@ -244,12 +315,6 @@ public struct EditorView: View {
             }
             if let missing = model.status.missingWavtool {
                 Text("Wavtool の \(missing) はここでは使えないため、\(model.status.wavtool.rawValue) で鳴らします。").foregroundColor(.orange)
-            }
-            if !model.status.problems.isEmpty {
-                Label("歌えない音 \(model.status.problems.count)", systemImage: "exclamationmark.triangle").foregroundColor(.orange)
-            }
-            if model.status.isTempoWrong {
-                Text("DAW と曲のテンポが違うため、位置がずれます。").foregroundColor(.orange)
             }
             if let error = model.status.error {
                 Text(error).foregroundColor(.red)
@@ -315,56 +380,94 @@ private struct PartsView: View {
     }
 }
 
-/// What is not needed all the time.
+private struct AliasAlert: ViewModifier {
+    @ObservedObject var model: EditorModel
+    @State private var alias = ""
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.aliasPlace) { alias = $0?.alias ?? alias }
+            .alert("エイリアスの手動指定", isPresented: Binding(get: { model.aliasPlace != nil }, set: { if !$0 { model.endAlias(nil) } })) {
+                TextField("エイリアス", text: $alias)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                Button("決定") { model.endAlias(alias) }
+                Button("キャンセル", role: .cancel) { model.endAlias(nil) }
+            } message: {
+                Text("音源の oto.ini にある名前で決めます。空にすると、歌詞から決まるエイリアスに戻ります。")
+            }
+    }
+}
+
+/// The lyrics of several notes at once.
+private struct LyricsView: View {
+    @ObservedObject var model: EditorModel
+    @State private var text = ""
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        let notes = model.notesForLyrics, count = Score.syllables(of: text).count
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button("キャンセル") { model.isEditingLyrics = false }
+                Spacer()
+                Text("歌詞を編集").font(.headline)
+                Spacer()
+                Button("決定") {
+                    model.isEditingLyrics = false
+                    model.setLyrics(text)
+                }
+                .disabled(count == 0)
+            }
+            Text(model.selection.isEmpty ? "曲全体の \(notes.count) 音" : "選択中の \(notes.count) 音").foregroundColor(.secondary)
+            Text("今の歌詞: " + notes.prefix(200).map { model.document.score.notes[$0].lyric }.joined(separator: " "))
+                .font(.callout).lineLimit(3)
+            TextField("前から順に入れる歌詞（例: かえるのうたが）", text: $text, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(3...8)
+                .focused($isTyping)
+            Text(count > notes.count ? "\(count) 文字のうち、先の \(notes.count) 文字を入れます。" : "\(count) 文字。残りの \(notes.count - count) 音はそのままです。")
+                .font(.caption).foregroundColor(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding()
+        .frame(minWidth: 420, minHeight: 260)
+        .onAppear { isTyping = true }
+    }
+}
+
+/// What belongs to the editor and not to the song.
 private struct SettingsView: View {
     @ObservedObject var model: EditorModel
-    @State private var lyrics = ""
     @State private var startBeat = ""
+    @FocusState private var isTyping: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("テンポ").font(.headline)
-            ForEach(model.document.score.tempos, id: \.position) { tempo in
-                TempoRow(model: model, tempo: tempo)
-            }
-            Button("再生位置でテンポを変える") {
-                let tick = model.cursorTick
-                let bpm = model.document.score.tempos.last { $0.position <= tick }?.bpm ?? 120
-                model.edit { $0.setTempo(bpm, at: tick) }
-            }
-            .disabled(model.document.score.tempos.contains { $0.position == model.cursorTick })
-            Divider()
-            Text("歌詞の一括編集").font(.headline)
-            HStack {
-                TextField("\(model.selection.isEmpty ? "先頭" : "選択中")の音符から順に（例: かえるのうたが）", text: $lyrics)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { setLyrics() }
-                Button("入れる") { setLyrics() }.disabled(lyrics.isEmpty)
-            }
-            Toggle("歌詞をエイリアスとしてそのまま使う", isOn: Binding(
-                get: { model.document.usesLyricsAsAliases },
-                set: { model.instrument.setUsesLyricsAsAliases($0); model.refresh() }
-            ))
+            Toggle("ガイド音", isOn: $model.isGuideOn)
+            Text("音符を書いたり動かしたりしたときに、その高さの音を鳴らします。鍵盤は、オフのときも鳴ります。").font(.caption).foregroundColor(.secondary)
+            Toggle("ピッチ曲線を表示", isOn: $model.settings.isPitchShown)
+            Toggle("ビブラートのつまみを表示", isOn: $model.settings.isVibratoShown)
             if model.player == nil {
+                Divider()
                 HStack {
                     Text("曲の開始位置")
                     TextField("拍", text: $startBeat)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 80)
+                        .focused($isTyping)
                         .onSubmit { setStartBeat() }
+                        .onChange(of: isTyping) { model.isTyping = $0 }
                     Text("拍（4 分音符）")
                 }
             }
         }
         .padding()
-        .frame(width: 400)
+        .frame(width: 340)
         .onAppear { startBeat = String(model.document.startBeat) }
-    }
-
-    private func setLyrics() {
-        let first = model.selection.first ?? 0
-        model.edit { $0.setLyrics(lyrics, from: first) }
-        lyrics = ""
+        .onDisappear { model.isTyping = false }
     }
 
     private func setStartBeat() {
@@ -374,50 +477,6 @@ private struct SettingsView: View {
         } else {
             startBeat = String(model.document.startBeat)
         }
-    }
-}
-
-private struct TempoRow: View {
-    @ObservedObject var model: EditorModel
-    var tempo: TempoChange
-    /// What is being typed. Submitting and losing the focus both take it, so the first of them clears it.
-    @State private var typed: String?
-    @FocusState private var isTyping: Bool
-
-    var body: some View {
-        HStack {
-            Text(tempo.position == 0 ? "曲の始め" : Self.place(tempo.position)).frame(width: 110, alignment: .leading)
-            TextField("テンポ", text: Binding(get: { typed ?? Self.text(tempo.bpm) }, set: { typed = $0 }))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 90)
-                #if os(iOS)
-                .keyboardType(.decimalPad)
-                #endif
-                .focused($isTyping)
-                .onSubmit { set() }
-                .onChange(of: isTyping) { if !$0 { set() } }
-                .onDisappear { set() }
-            if tempo.position > 0 {
-                Button { model.edit { $0.removeTempo(at: tempo.position) } } label: { Image(systemName: "trash") }
-                    .accessibilityLabel("このテンポを消す")
-            }
-        }
-    }
-
-    private static func text(_ bpm: Double) -> String { String(format: "%.2f", bpm) }
-
-    private func set() {
-        guard let typed else { return }
-        self.typed = nil
-        guard let bpm = Double(typed), let old = model.document.score.tempos.first(where: { $0.position == tempo.position }),
-              typed != Self.text(old.bpm) else { return }
-        model.edit { $0.setTempo(bpm, at: tempo.position) }
-    }
-
-    /// Bar and beat, from 1.
-    private static func place(_ tick: Int) -> String {
-        let bar = PianoRollLayout.quartersPerBar * TimeAxis.ticksPerQuarter
-        return "\(tick / bar + 1) 小節 \(String(format: "%.4g", Double(tick % bar) / Double(TimeAxis.ticksPerQuarter) + 1)) 拍"
     }
 }
 #endif

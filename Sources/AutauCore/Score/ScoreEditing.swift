@@ -4,6 +4,8 @@ import Foundation
 extension Score {
     /// The highest tone is that of MIDI.
     private static let tones = 0...127
+    /// In ticks.
+    package static let shortestNote = NoteLayout.minimumDuration
 
     @discardableResult
     public mutating func insert(_ note: Note) -> Int {

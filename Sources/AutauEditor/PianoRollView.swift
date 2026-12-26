@@ -19,11 +19,18 @@ struct PianoRollView: View {
     /// Where to scroll to next.
     @State private var target = CGPoint.zero
     @State private var scrollCount = 0
-    /// The width of a quarter when a pinch began.
-    @State private var pinchStart: CGFloat?
+    /// The layout when a pinch began, and what was between the fingers then, from the corner of the song.
+    @State private var pinchStart: PianoRollLayout?
+    @State private var pinched = CGPoint.zero
+    @State private var isPinchVertical = false
     /// The drag that goes on, and the rectangle it selects notes with.
     @State private var drag: (any EditorDrag)?
     @State private var range: CGRect?
+    /// What a vibrato is being set to, and where the finger is.
+    @State private var vibrato: (text: String, place: CGPoint)?
+    /// When the touch that goes on has been held long enough to select.
+    @State private var hold: Task<Void, Never>?
+    @State private var isHeld = false
     /// Goes back by itself, also when the system takes the touch away and the drag never ends.
     @GestureState private var isTouching = false
     @FocusState private var isTyping: Bool
@@ -33,15 +40,27 @@ struct PianoRollView: View {
     @State private var settledHeight: CGFloat?
     /// The song that was scrolled to when it was opened.
     @State private var shownSong: String?
+    @State private var barSize = CGSize(width: 330, height: 44)
+    /// A touch on the ruler: whether it has been held, and the range that it chooses, in ticks.
+    @State private var isRulerHeld = false
+    @State private var rulerHold: Task<Void, Never>?
+    @State private var chosenLoop: Range<Int>?
+    /// The place whose menu is open.
+    @State private var rulerTick: Int?
+    /// The key that sounds.
+    @State private var key: Int?
 
     var body: some View {
         GeometryReader { geometry in
+            let panels = RollPanels(height: geometry.size.height, settings: model.settings)
             VStack(spacing: 0) {
                 roll
-                // Not where it would leave next to nothing for the notes, as over the keyboard of the screen.
-                if model.settings.isLaneShown, geometry.size.height >= LaneView.height + 90 {
-                    Divider()
-                    LaneView(model: model, roll: layout, left: offset.x) { scroll(to: CGPoint(x: $0, y: offset.y)) }
+                if panels.arePhonemesShown {
+                    PhonemeStrip(model: model, roll: layout, left: offset.x) { scroll(to: CGPoint(x: $0, y: offset.y)) }
+                        .frame(height: RollPanels.phonemeHeight)
+                }
+                if let height = panels.expressionHeight {
+                    ExpressionPanel(model: model, roll: layout, left: offset.x, height: height) { scroll(to: CGPoint(x: $0, y: offset.y)) }
                 }
             }
         }
@@ -55,10 +74,12 @@ struct PianoRollView: View {
                 TimelineView(.animation(minimumInterval: model.status.isPlaying ? nil : 0.1, paused: !model.status.isPlaying && model.player != nil)) { _ in
                     playhead(at: model.playhead, grid: grid)
                 }
-                scrollView
+                scrollView(grid: grid)
                 keyboard
+                noteBar(grid: grid)
                 lyricField(grid: grid)
-                ruler.frame(height: Self.rulerHeight)
+                ruler
+                notices
             }
             .onAppear { showSong(grid: grid) }
             .onChange(of: model.document.score.name) { _ in showSong(grid: grid) }
@@ -66,15 +87,17 @@ struct PianoRollView: View {
                 shownSong = nil
                 showSong(grid: grid)
             }
-            .onChange(of: layout.pointsPerQuarter) { [layout] new in
+            .onChange(of: layout) { [layout] new in
+                model.settings.fittingGrid = .fitting(new)
+                #if !os(macOS)
+                guard pinchStart == nil else { return }
+                #endif
                 // Keeps the playhead where it is, or the middle when that is out of sight.
                 let playhead = layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: model.playhead * 1000))) - offset.x
-                let anchor = (0...grid.width).contains(playhead) ? playhead : grid.width / 2
-                let tick = layout.tick(atX: offset.x + anchor)
-                var changed = layout
-                changed.pointsPerQuarter = new
-                scroll(to: CGPoint(x: changed.x(ofTick: tick) - anchor, y: offset.y))
+                let x = (0...grid.width).contains(playhead) ? playhead : grid.width / 2, y = grid.height / 2
+                scroll(to: CGPoint(x: new.x(ofTick: layout.tick(atX: offset.x + x)) - x, y: (offset.y + y) / layout.rowHeight * new.rowHeight - y))
             }
+            .onChange(of: model.revealed.count) { _ in reveal(model.revealed.note, grid: grid) }
             .task(id: grid.height) {
                 // Hosts change the size of plugins. Once that is over, the same tones are in the middle again.
                 try? await Task.sleep(for: .milliseconds(150))
@@ -97,7 +120,7 @@ struct PianoRollView: View {
 
     // MARK: Scrolling
 
-    private var scrollView: some View {
+    private func scrollView(grid: CGSize) -> some View {
         ScrollViewReader { proxy in
             ScrollView([.horizontal, .vertical]) {
                 Color.clear
@@ -109,6 +132,9 @@ struct PianoRollView: View {
                     }
                     .gesture(SpatialTapGesture().onEnded { model.tap(at: position($0.location), layout: layout) })
                     .overlay { noteGestures }
+                    #if canImport(UIKit)
+                    .background { ScrollGestures(canHold: { canHold($0, grid: grid) }, pinch: pinch, hold: holdMoved) }
+                    #endif
                     .onGeometryChange(for: CGPoint.self) { geometry in
                         geometry.frame(in: .named(Self.space)).origin
                     } action: { origin in
@@ -121,13 +147,95 @@ struct PianoRollView: View {
                 DispatchQueue.main.async { proxy.scrollTo("target", anchor: .topLeading) }
             }
         }
+        #if os(macOS)
         .simultaneousGesture(MagnificationGesture()
             .onChanged { scale in
-                let start = pinchStart ?? layout.pointsPerQuarter
-                pinchStart = start
-                layout.pointsPerQuarter = start * scale
+                if pinchStart == nil {
+                    pinchStart = layout
+                    isPinchVertical = NSEvent.modifierFlags.contains(.option)
+                }
+                zoom(by: scale)
             }
             .onEnded { _ in pinchStart = nil })
+        #endif
+    }
+
+    private func zoom(by scale: CGFloat) {
+        guard let start = pinchStart, scale.isFinite else { return }
+        if isPinchVertical { layout.rowHeight = start.rowHeight * scale } else { layout.pointsPerQuarter = start.pointsPerQuarter * scale }
+    }
+
+    #if canImport(UIKit)
+    private func pinch(_ pinch: ScrollGestures.Pinch) {
+        switch pinch {
+        case .began(let isVertical, let center):
+            cancelDrag()
+            pinchStart = layout
+            isPinchVertical = isVertical
+            let center = position(center)
+            pinched = CGPoint(x: center.x + offset.x, y: center.y + offset.y)
+        case .changed(let scale, let center):
+            guard let start = pinchStart else { return }
+            zoom(by: scale)
+            let center = position(center)
+            scroll(to: CGPoint(x: pinched.x / start.pointsPerQuarter * layout.pointsPerQuarter - center.x,
+                               y: pinched.y / start.rowHeight * layout.rowHeight - center.y))
+        // The last change is still to come to `onChange`.
+        case .ended: DispatchQueue.main.async { pinchStart = nil }
+        }
+    }
+
+    /// Where there is no note, one finger scrolls unless it is held first; then it selects with a rectangle.
+    private func canHold(_ point: CGPoint, grid: CGSize) -> Bool {
+        guard model.settings.tool == .select, !takesAllTouches, !gestureArea.path(in: .infinite).contains(point) else { return false }
+        // It gets the touches on what lies over it too.
+        let place = CGPoint(x: position(point).x - offset.x, y: position(point).y - offset.y)
+        return place.x >= 0 && place.y >= 0 && !noticeFrames(grid: grid).contains { $0.contains(place) }
+            && barFrame(grid: grid)?.contains(place) != true
+    }
+
+    private func holdMoved(_ hold: ScrollGestures.Hold) {
+        switch hold {
+        case .moved(let from, let to):
+            guard let drag = drag ?? model.beginRange(at: position(from), layout: layout) else { return }
+            move(drag, to: position(to))
+        case .ended(let from, let to):
+            // Without a move, there is nothing to choose.
+            if hypot(from.x - to.x, from.y - to.y) < NoteDrag.minimumDistance { cancelDrag() } else { end(at: position(to)) }
+        case .cancelled: cancelDrag()
+        }
+    }
+    #endif
+
+    // MARK: Drags
+
+    private func move(_ drag: any EditorDrag, to point: CGPoint) {
+        var drag = drag
+        model.show(drag.content(at: point))
+        range = drag.range(to: point)
+        vibrato = (drag as? VibratoDrag).map { ("\($0.kind.title) \(Int($0.value(at: point))) \($0.kind.unit)", point) }
+        model.hear(drag, at: point)
+        self.drag = drag
+    }
+
+    private func end(at point: CGPoint) {
+        guard var drag else { return }
+        model.endDrag(drag.content(at: point))
+        forgetDrag()
+    }
+
+    private func forgetDrag() {
+        drag = nil
+        range = nil
+        vibrato = nil
+        model.endGuide()
+    }
+
+    private func cancelDrag() {
+        hold?.cancel()
+        guard drag != nil else { return }
+        forgetDrag()
+        model.show(nil)
     }
 
     /// From the corner of what scrolls to that of the grid.
@@ -135,45 +243,63 @@ struct PianoRollView: View {
         CGPoint(x: point.x - Self.keyboardWidth, y: point.y - Self.rulerHeight)
     }
 
-    /// Takes the touches that are not for scrolling: those on notes, and with the range tool all of them. A mouse does
-    /// not scroll, so there it is always all.
+    /// Takes the touches that are not for scrolling: those on notes, and with some tools all of them. A mouse does not
+    /// scroll, so there it is always all.
     private var noteGestures: some View {
         Color.clear
-            .contentShape(GestureArea(isEverywhere: takesAllTouches, notes: model.document.score.notes,
-                                      bends: model.settings.tool == .pitchPoint ? model.document.score.pitchPointPlaces(timeAxis: model.timeAxis) : nil,
-                                      layout: layout, origin: CGPoint(x: Self.keyboardWidth, y: Self.rulerHeight)))
+            .contentShape(gestureArea)
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($isTouching) { _, isTouching, _ in isTouching = true }
                 .onChanged { value in
-                    guard drag != nil || hypot(value.translation.width, value.translation.height) >= NoteDrag.minimumDistance else { return }
-                    guard var drag = drag ?? model.beginDrag(at: position(value.startLocation), layout: layout) else { return }
-                    model.show(drag.content(at: position(value.location)))
-                    range = drag.range(to: position(value.location))
-                    self.drag = drag
+                    guard pinchStart == nil, !isHeld else { return }
+                    let start = position(value.startLocation)
+                    if drag == nil, hypot(value.translation.width, value.translation.height) < NoteDrag.minimumDistance {
+                        if hold == nil { beginHold(at: start) }
+                        return
+                    }
+                    hold?.cancel()
+                    guard let drag = drag ?? model.beginDrag(at: start, layout: layout) else { return }
+                    move(drag, to: position(value.location))
                 }
                 .onEnded { value in
-                    if var drag {
-                        model.endDrag(drag.content(at: position(value.location)))
-                    } else {
-                        model.tap(at: position(value.startLocation), layout: layout)
-                    }
-                    drag = nil
-                    range = nil
+                    guard pinchStart == nil, !isHeld else { return }
+                    if drag == nil { model.tap(at: position(value.startLocation), layout: layout) } else { end(at: position(value.location)) }
                 })
             .onChange(of: isTouching) { isTouching in
-                guard !isTouching, drag != nil else { return }
-                drag = nil
-                range = nil
-                model.show(nil)
+                guard !isTouching else { return }
+                hold?.cancel()
+                hold = nil
+                isHeld = false
+                // Those that ended have none any more.
+                cancelDrag()
             }
+    }
+
+    /// Selects the note under a finger that stays, without going on to its lyric.
+    private func beginHold(at point: CGPoint) {
+        hold = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, drag == nil, model.settings.tool == .select || model.settings.tool == .draw,
+                  layout.hit(at: point, in: model.document.score.notes) != nil else { return }
+            isHeld = true
+            model.tap(at: point, layout: layout, isLong: true)
+        }
     }
 
     private var takesAllTouches: Bool {
         #if os(macOS)
         true
         #else
-        model.settings.tool == .range || model.settings.tool == .drawPitch
+        // Two fingers still scroll.
+        model.settings.tool == .drawPitch || model.settings.tool == .draw || model.settings.isSelectingSeveral
         #endif
+    }
+
+    private var gestureArea: GestureArea {
+        GestureArea(isEverywhere: takesAllTouches, notes: model.document.score.notes,
+                    bends: model.settings.tool == .pitchPoint ? model.document.score.pitchPointPlaces(timeAxis: model.timeAxis) : nil,
+                    vibrato: model.hasVibratoHandles ? model.content.singleNote.map { layout.vibratoReach(of: model.content.score.notes[$0]) } ?? [] : [],
+                    layout: layout, origin: CGPoint(x: Self.keyboardWidth, y: Self.rulerHeight))
     }
 
     private struct GestureArea: Shape {
@@ -181,6 +307,8 @@ struct PianoRollView: View {
         var notes: [Note]
         /// With the tool for pitch points, which takes these instead of notes.
         var bends: [[PitchPointPlace]]?
+        /// Where the handles of a vibrato are.
+        var vibrato: [CGRect]
         var layout: PianoRollLayout
         var origin: CGPoint
 
@@ -199,6 +327,7 @@ struct PianoRollView: View {
                 }
                 return path
             }
+            for reach in vibrato { path.addRect(reach.offsetBy(dx: origin.x, dy: origin.y)) }
             for note in notes {
                 var frame = layout.frame(of: note)
                 frame.size.width += PianoRollLayout.endMargin
@@ -208,9 +337,93 @@ struct PianoRollView: View {
         }
     }
 
-    /// Keeps touches on the keyboard from the notes that are scrolled under it.
+    /// Sounds as long as it is touched, also the keys that the finger goes on to.
     private var keyboard: some View {
-        Color.clear.contentShape(Rectangle()).frame(width: Self.keyboardWidth).onTapGesture {}
+        Color.clear.contentShape(Rectangle()).frame(width: Self.keyboardWidth)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let tone = layout.tone(atY: value.location.y - Self.rulerHeight + offset.y)
+                    guard tone != key else { return }
+                    key = tone
+                    model.guide(tone)
+                }
+                .onEnded { _ in
+                    key = nil
+                    model.endGuide()
+                })
+            .onDisappear { model.endGuide() }
+            .accessibilityLabel("鍵盤")
+    }
+
+    // MARK: Next to the notes
+
+    @ViewBuilder
+    private func noteBar(grid: CGSize) -> some View {
+        if drag == nil, pinchStart == nil, model.lyricIndex == nil, !model.isBarHidden, model.settings.tool != .drawPitch, grid.height >= 130,
+           let frame = barFrame(grid: grid) {
+            NoteBar(model: model)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
+                .offset(x: Self.keyboardWidth + frame.minX, y: Self.rulerHeight + frame.minY)
+        }
+    }
+
+    private func barFrame(grid: CGSize) -> CGRect? {
+        let content = model.content, room = CGRect(origin: .zero, size: grid)
+        func shown(_ frame: CGRect) -> CGRect { frame.offsetBy(dx: -offset.x, dy: -offset.y) }
+        let notes = content.score.notes.map { shown(layout.frame(of: $0)) }, others = notes.filter(room.intersects) + noticeFrames(grid: grid)
+        var below: CGFloat = 0
+        if model.settings.tool == .pitchPoint {
+            // Pitch points are taken above and below the notes too.
+            below = PianoRollLayout.pointReach
+        } else if model.hasVibratoHandles, let single = content.singleNote, let reach = layout.vibratoReach(of: content.score.notes[single]).first {
+            below = shown(reach).maxY - notes[single].maxY
+        }
+        return PianoRollLayout.barFrame(size: barSize, selected: content.selection.filter(notes.indices.contains).map { notes[$0] },
+                                        notes: others, room: room, below: below)
+    }
+
+    /// Where `notices` are, about.
+    private func noticeFrames(grid: CGSize) -> [CGRect] {
+        var frames: [CGRect] = []
+        if !model.status.problems.isEmpty { frames.append(CGRect(x: grid.width - 200, y: 4, width: 200, height: 40)) }
+        if model.status.isTempoWrong { frames.append(CGRect(x: grid.width - 380, y: 4 + 38 * CGFloat(frames.count), width: 380, height: 40)) }
+        return frames
+    }
+
+    /// What is wrong with the song, at the top right.
+    private var notices: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if !model.status.problems.isEmpty {
+                Button { model.showNextProblem() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text("歌えない音 \(model.status.problems.count)")
+                        Image(systemName: "chevron.right")
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Capsule().fill(.regularMaterial))
+                    .overlay(Capsule().stroke(Color.orange, lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("歌えない音符へ順に移ります。")
+                .accessibilityHint("歌えない音符へ順に移ります。")
+            }
+            if model.status.isTempoWrong {
+                Label("DAW と曲のテンポが違うため、位置がずれます。", systemImage: "metronome")
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Capsule().fill(.regularMaterial))
+                    .overlay(Capsule().stroke(Color.orange, lineWidth: 1))
+                    .allowsHitTesting(false)
+            }
+        }
+        .font(.callout)
+        .foregroundColor(.orange)
+        .padding(.trailing, 10)
+        .padding(.top, Self.rulerHeight + 8)
+        .frame(maxWidth: .infinity, alignment: .topTrailing)
     }
 
     // MARK: Lyrics
@@ -227,11 +440,8 @@ struct PianoRollView: View {
                 .textInputAutocapitalization(.never)
                 #endif
                 .focused($isTyping)
-                .onSubmit {
-                    model.submitLyric()
-                    // The field gives up the focus when it submits.
-                    if model.lyricIndex != nil { DispatchQueue.main.async { isTyping = true } }
-                }
+                .onSubmit { submitLyric() }
+                .modifier(TabKey(action: submitLyric))
                 .padding(.horizontal, 6)
                 .frame(width: max(frame.width, 96), height: 30)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.background).shadow(radius: 3))
@@ -256,6 +466,28 @@ struct PianoRollView: View {
                 .onChange(of: index) { reveal($0, grid: grid) }
                 .onChange(of: grid.height) { reveal(index, grid: CGSize(width: grid.width, height: $0)) }
                 .accessibilityLabel("歌詞")
+        }
+    }
+
+    private func submitLyric() {
+        model.submitLyric()
+        // The field gives up the focus when it submits.
+        if model.lyricIndex != nil { DispatchQueue.main.async { isTyping = true } }
+    }
+
+    /// Where it can be told apart from typing.
+    private struct TabKey: ViewModifier {
+        var action: () -> Void
+
+        func body(content: Content) -> some View {
+            if #available(iOS 17, macOS 14, *) {
+                content.onKeyPress(.tab) {
+                    action()
+                    return .handled
+                }
+            } else {
+                content
+            }
         }
     }
 
@@ -307,7 +539,7 @@ struct PianoRollView: View {
         let area = CGRect(x: Self.keyboardWidth, y: Self.rulerHeight, width: grid.width, height: grid.height)
         let visible = CGRect(origin: offset, size: grid)
         let tones = layout.tones(from: visible.minY, to: visible.maxY)
-        let lines = layout.lines(from: visible.minX, to: visible.maxX)
+        let lines = layout.lines(from: visible.minX, to: visible.maxX, grid: model.settings.gridStep)
 
         var inside = context
         inside.clip(to: Path(area))
@@ -315,6 +547,7 @@ struct PianoRollView: View {
         drawGrid(tones, lines, in: inside, visible: visible, colors: colors)
         drawNotes(in: inside, visible: visible, colors: colors)
         if model.settings.tool == .pitchPoint { drawPitchPoints(in: inside, visible: visible, colors: colors) }
+        if model.hasVibratoHandles, let index = model.content.singleNote { drawVibrato(of: model.content.score.notes[index], in: inside, visible: visible, colors: colors) }
         if let range {
             inside.fill(Path(range), with: .color(.accentColor.opacity(0.15)))
             inside.stroke(Path(range), with: .color(.accentColor), lineWidth: 1)
@@ -355,7 +588,10 @@ struct PianoRollView: View {
             context.stroke(shape, with: .color(note.border),
                            style: StrokeStyle(lineWidth: note.isSelected ? 2 : 1, dash: note.isProblem ? [4, 3] : []))
         }
-        drawPitch(in: context, visible: visible, colors: colors)
+        // The tools for the pitch are of no use without it.
+        if model.settings.isPitchShown || model.settings.tool == .pitchPoint || model.settings.tool == .drawPitch {
+            drawPitch(in: context, visible: visible, colors: colors)
+        }
         for (note, frame, fill, _, _, _) in notes where frame.width >= 10 {
             let text = context.resolve(Text(note.lyric).font(.system(size: 14)).foregroundColor(colors.lyric))
             let size = text.measure(in: CGSize(width: 1000, height: layout.rowHeight))
@@ -408,12 +644,40 @@ struct PianoRollView: View {
         }
     }
 
+    private func drawVibrato(of note: Note, in context: GraphicsContext, visible: CGRect, colors: PianoRollColors) {
+        let handles = layout.vibratoHandles(of: note)
+        guard let first = handles.first, let last = handles.last else { return }
+        var line = Path()
+        line.move(to: first.position)
+        line.addLine(to: last.position)
+        context.stroke(line, with: .color(colors.pitch), lineWidth: 1.5)
+        for (handle, position) in handles {
+            let circle = Path(ellipseIn: CGRect(x: position.x - 11, y: position.y - 11, width: 22, height: 22))
+            context.fill(circle, with: .color(colors.whiteRow))
+            context.stroke(circle, with: .color(colors.pitch), lineWidth: 1.5)
+            context.draw(Text(Image(systemName: handle.image)).font(.system(size: 11, weight: .semibold)).foregroundColor(colors.pitch), at: position)
+        }
+        guard let vibrato else { return }
+        let text = context.resolve(Text(vibrato.text).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundColor(.primary))
+        let size = text.measure(in: CGSize(width: 1000, height: 100))
+        // Above the finger.
+        let frame = CGRect(x: min(max(vibrato.place.x - size.width / 2, visible.minX + 6), visible.maxX - size.width - 6),
+                           y: max(first.position.y - 70 - layout.rowHeight, visible.minY + 4), width: size.width, height: size.height)
+        context.fill(Path(roundedRect: frame.insetBy(dx: -6, dy: -3), cornerRadius: 5), with: .color(colors.ruler))
+        context.draw(text, in: frame)
+    }
+
     private func drawRuler(_ lines: [PianoRollLayout.Line], in context: GraphicsContext, area: CGRect, colors: PianoRollColors) {
         context.fill(Path(CGRect(x: 0, y: 0, width: area.maxX, height: area.minY)), with: .color(colors.ruler))
         context.fill(Path(CGRect(x: 0, y: area.minY - 1, width: area.maxX, height: 1)), with: .color(colors.barLine))
         var ruler = context
         ruler.clip(to: Path(CGRect(x: area.minX, y: 0, width: area.width, height: area.minY)))
         ruler.translateBy(x: area.minX - offset.x, y: 0)
+        if let loop = chosenLoop ?? model.loop {
+            let left = layout.x(ofTick: Double(loop.lowerBound)), right = layout.x(ofTick: Double(loop.upperBound))
+            let isOn = chosenLoop != nil || model.isLooping
+            ruler.fill(Path(CGRect(x: left, y: 0, width: right - left, height: area.minY - 1)), with: .color(isOn ? .accentColor.opacity(0.3) : .gray.opacity(0.3)))
+        }
         for line in lines {
             guard let number = line.barNumber else { continue }
             let x = layout.x(ofTick: Double(line.tick))
@@ -421,15 +685,24 @@ struct PianoRollView: View {
             ruler.draw(Text("\(number)").font(.system(size: 12).monospacedDigit()).foregroundColor(.primary),
                        at: CGPoint(x: x + 6, y: area.minY * 0.28), anchor: .leading)
         }
-        var end = -CGFloat.infinity
+        for tempo in shownTempos where tempo.x <= offset.x + area.width {
+            ruler.draw(Text(Self.text(ofTempo: tempo.bpm)).font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary),
+                       at: CGPoint(x: tempo.x, y: area.minY * 0.72), anchor: .leading)
+        }
+    }
+
+    private static func text(ofTempo bpm: Double) -> String { "♩=" + String(format: "%.2f", bpm) }
+
+    /// Those with room on the ruler, which none has that would cover the one before.
+    private var shownTempos: [(tick: Int, bpm: Double, x: CGFloat, width: CGFloat)] {
+        var shown: [(tick: Int, bpm: Double, x: CGFloat, width: CGFloat)] = []
         for tempo in model.document.score.tempos {
             let x = layout.x(ofTick: Double(tempo.position)) + 6
-            // Not where it would cover the one before.
-            guard x >= end, x <= offset.x + area.width else { continue }
-            let text = ruler.resolve(Text("♩=\(tempo.bpm, specifier: "%.2f")").font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary))
-            ruler.draw(text, at: CGPoint(x: x, y: area.minY * 0.72), anchor: .leading)
-            end = x + text.measure(in: CGSize(width: 1000, height: area.minY)).width + 6
+            guard x >= shown.last.map({ $0.x + $0.width }) ?? -.infinity else { continue }
+            // Digits of this font are this wide.
+            shown.append((tempo.position, tempo.bpm, x, CGFloat(Self.text(ofTempo: tempo.bpm).count) * 7 + 6))
         }
+        return shown
     }
 
     private func drawKeyboard(_ tones: ClosedRange<Int>, in context: GraphicsContext, area: CGRect, colors: PianoRollColors) {
@@ -447,6 +720,7 @@ struct PianoRollView: View {
             } else if tone % 12 == 0 || tone % 12 == 5 {
                 keyboard.fill(Path(CGRect(x: 0, y: y + height - 0.5, width: area.minX, height: 1)), with: .color(colors.keyLine))
             }
+            if tone == key { keyboard.fill(Path(CGRect(x: 0, y: y, width: area.minX, height: height)), with: .color(.accentColor.opacity(0.5))) }
             if tone % 12 == 0 {
                 keyboard.draw(Text(PianoRollLayout.name(ofTone: tone)).font(.system(size: 11)).foregroundColor(.black),
                               at: CGPoint(x: area.minX - 5, y: y + height / 2), anchor: .trailing)
@@ -464,16 +738,78 @@ struct PianoRollView: View {
             .opacity(x >= 0 && x <= grid.width ? 1 : 0)
     }
 
-    /// Moves the playhead, where it is not the host's.
-    @ViewBuilder
+    // MARK: Ruler
+
+    /// Moves the playhead, where it is not the host's. Held first, it chooses the range to loop, or opens a menu.
     private var ruler: some View {
-        if model.player != nil {
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onEnded { value in
-                    let tick = layout.tick(atX: value.location.x - Self.keyboardWidth + offset.x)
-                    model.moveCursor(to: model.timeAxis.milliseconds(atTick: max(0, tick)) / 1000)
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($isTouching) { _, isTouching, _ in isTouching = true }
+                .onChanged { value in
+                    let isStill = hypot(value.translation.width, value.translation.height) < NoteDrag.minimumDistance
+                    if rulerHold == nil {
+                        rulerHold = Task {
+                            try? await Task.sleep(for: .milliseconds(400))
+                            if !Task.isCancelled { isRulerHeld = true }
+                        }
+                    }
+                    guard !isStill else { return }
+                    guard isRulerHeld else {
+                        rulerHold?.cancel()
+                        return
+                    }
+                    guard model.player != nil else { return }
+                    let a = rulerTick(at: value.startLocation.x), b = rulerTick(at: value.location.x)
+                    chosenLoop = min(a, b)..<max(a, b)
+                }
+                .onEnded { value in
+                    if let chosenLoop {
+                        model.setLoop(chosenLoop)
+                    } else if isRulerHeld {
+                        rulerTick = rulerTick(at: value.startLocation.x)
+                    } else if let tempo = tempo(at: value.startLocation) {
+                        rulerTick = tempo
+                    } else if model.player != nil {
+                        let tick = layout.tick(atX: value.location.x - Self.keyboardWidth + offset.x)
+                        model.moveCursor(to: model.timeAxis.milliseconds(atTick: max(0, tick)) / 1000)
+                    }
+                    forgetRulerTouch()
                 })
+            .onChange(of: isTouching) { if !$0 { forgetRulerTouch() } }
+            .overlay(alignment: .leading) {
+                if let tick = rulerTick {
+                    Color.clear.frame(width: 1)
+                        .popover(isPresented: Binding(get: { rulerTick != nil }, set: { if !$0 { rulerTick = nil } })) { RulerMenu(model: model, tick: tick) }
+                        .padding(.leading, max(0, Self.keyboardWidth + layout.x(ofTick: Double(tick)) - offset.x))
+                }
+            }
+            .frame(height: Self.rulerHeight)
+    }
+
+    private func forgetRulerTouch() {
+        rulerHold?.cancel()
+        rulerHold = nil
+        isRulerHeld = false
+        chosenLoop = nil
+    }
+
+    private func rulerTick(at x: CGFloat) -> Int { max(0, model.settings.gridStep.rounded(layout.tick(atX: x - Self.keyboardWidth + offset.x))) }
+
+    /// Where the tempo at a point changes.
+    private func tempo(at point: CGPoint) -> Int? {
+        let x = point.x - Self.keyboardWidth + offset.x
+        guard point.x >= Self.keyboardWidth, point.y >= Self.rulerHeight * 0.45 else { return nil }
+        return shownTempos.first { $0.x - 6 <= x && x <= $0.x + $0.width }?.tick
+    }
+}
+
+private extension VibratoHandle {
+    var image: String {
+        switch self {
+        case .start: "arrow.left.and.right"
+        case .depth: "arrow.up.and.down"
+        case .period: "waveform.path"
         }
     }
 }

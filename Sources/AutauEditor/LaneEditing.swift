@@ -1,28 +1,32 @@
 import AutauCore
 import Foundation
 
-/// What the lane under the piano roll shows.
-enum LaneKind: Hashable, CaseIterable, Sendable {
-    case phonemes
-    case curve(CurveExpression)
-
-    static let allCases: [LaneKind] = [.phonemes] + CurveExpression.allCases.map(LaneKind.curve)
-
+extension CurveExpression {
     /// With OpenUtau's names and abbreviations.
-    var title: String {
+    var abbreviation: String {
         switch self {
-        case .phonemes: "音素"
-        case .curve(.dynamics): "dynamics (DYN)"
-        case .curve(.gender): "gender (GENC)"
-        case .curve(.tension): "tension (TENC)"
-        case .curve(.breathiness): "breathiness (BREC)"
-        case .curve(.voicing): "voicing (VOIC)"
-        case .curve(.growl): "growl (GRWC)"
+        case .dynamics: "DYN"
+        case .gender: "GENC"
+        case .tension: "TENC"
+        case .breathiness: "BREC"
+        case .voicing: "VOIC"
+        case .growl: "GRWC"
         }
     }
-}
 
-extension CurveExpression {
+    var title: String { "\(rawValue) (curve)" }
+
+    /// What notes can have besides, which the curve is added to.
+    var ofNotes: NoteExpression? {
+        switch self {
+        case .gender: .gender
+        case .tension: .tension
+        case .breathiness: .breathiness
+        case .voicing: .voicing
+        case .dynamics, .growl: nil
+        }
+    }
+
     /// A value as it is shown.
     func text(for value: Int) -> String { self == .dynamics ? String(format: "%.1f dB", Double(value) / 10) : "\(value)" }
 }
@@ -35,7 +39,8 @@ struct PhonemeHandle: Equatable {
     var part: Part
 }
 
-/// Where things are in the lane: the same as in the piano roll to the right, and from the top of the lane down.
+/// Where things are in the strip of phonemes and the panel of expressions: the same as in the piano roll to the right,
+/// and from their top down.
 struct LaneLayout {
     var roll: PianoRollLayout
     var height: CGFloat
@@ -109,6 +114,16 @@ struct LaneLayout {
 
     // MARK: Curves
 
+    /// What the notes have themselves, from left to right.
+    func values(of expression: NoteExpression, in score: Score, as curve: CurveExpression) -> [(left: CGPoint, right: CGFloat)] {
+        score.notes.map { note in
+            let value = note.expressions[expression] ?? score.defaultExpressions[expression] ?? expression.defaultValue
+            let y = y(ofValue: min(max(Int(value.isFinite ? value : 0), curve.range.lowerBound), curve.range.upperBound), of: curve)
+            let frame = roll.frame(of: note)
+            return (CGPoint(x: frame.minX, y: y), frame.maxX)
+        }
+    }
+
     func y(ofValue value: Int, of expression: CurveExpression) -> CGFloat {
         let range = expression.range
         let part = CGFloat(value - range.lowerBound) / CGFloat(range.upperBound - range.lowerBound)
@@ -162,6 +177,12 @@ extension EditorContent {
         let note = layout.hitPhoneme(at: point, in: places).map { places[$0].noteIndex }
         result.selection = note.map { score.notes.indices.contains($0) ? [$0] : [] } ?? []
         return result
+    }
+
+    /// - Parameter alias: empty for the one that is found.
+    mutating func setAlias(_ alias: String, of place: PhonemePlace) {
+        let alias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        score.changePhoneme(place.index, ofNoteAt: place.noteIndex) { $0.alias = alias.isEmpty ? nil : alias }
     }
 
     /// Takes back all that was changed about a phoneme, its alias too.

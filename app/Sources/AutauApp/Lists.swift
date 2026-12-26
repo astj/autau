@@ -16,7 +16,7 @@ struct SongList: View {
             List {
                 Section {
                     Button { workspace.closeSheet { workspace.add(Score(name: "新しい曲")) } } label: { Label("新しい曲", systemImage: "plus") }
-                    Button { isPicking = true } label: { Label("UST / USTX / MIDI を読み込む", systemImage: "square.and.arrow.down") }
+                    Button { isPicking = true } label: { Label("曲を開く（UST / USTX / MIDI）", systemImage: "square.and.arrow.down") }
                 }
                 Section("曲") {
                     ForEach(workspace.songs) { song in row(song) }
@@ -80,11 +80,11 @@ struct VoicebankList: View {
         NavigationStack {
             List {
                 Section {
-                    Button { isPicking = true } label: { Label("音源を取り込む", systemImage: "square.and.arrow.down") }
+                    Button { isPicking = true } label: { Label("音源をインストール", systemImage: "square.and.arrow.down") }
                     Button { workspace.installTestVoicebank() } label: { Label("テスト音源を作る", systemImage: "waveform.badge.plus") }
                 } footer: {
-                    Text("zip ファイルか、oto.ini のあるフォルダを選びます。"
-                        + (BundledNetworks.all.separator == nil ? "" : "音源を長押しすると、WORLDLINE-R1.1 で使う音をまとめて準備できます。" + (BundledNetworks.all.hifisampler == nil ? "" : "hifisampler で tension などを変えた音にも使われます。")))
+                    Text("UTAU の音源（OpenUtau のシンガー）の、zip ファイルか、oto.ini のあるフォルダを選びます。"
+                        + (BundledNetworks.all.separator == nil ? "" : "音源の「…」から、WORLDLINE-R1.1 で使う音をまとめて準備できます。" + (BundledNetworks.all.hifisampler == nil ? "" : "hifisampler で tension などを変えた音にも使われます。")))
                 }
                 .disabled(workspace.activity != nil)
                 if let activity = workspace.activity {
@@ -99,19 +99,27 @@ struct VoicebankList: View {
                 }
                 Section("音源") {
                     ForEach(workspace.voicebanks) { voicebank in
-                        Button {
-                            workspace.select(voicebank.url)
-                            workspace.sheet = nil
-                        } label: {
-                            HStack {
-                                Text(voicebank.name).foregroundColor(.primary)
-                                Spacer()
-                                if isSelected(voicebank) { Image(systemName: "checkmark") }
+                        HStack {
+                            Button {
+                                workspace.select(voicebank.url)
+                                workspace.sheet = nil
+                            } label: {
+                                HStack {
+                                    Text(voicebank.name).foregroundColor(.primary)
+                                    Spacer()
+                                    if isSelected(voicebank) { Image(systemName: "checkmark") }
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            Menu {
+                                preparation(of: voicebank)
+                                Button("削除", role: .destructive) { deleted = voicebank.url }
+                            } label: {
+                                Image(systemName: "ellipsis.circle").padding(6)
+                            }
+                            .accessibilityLabel("\(voicebank.name) の操作")
                         }
-                        .swipeActions { Button("削除") { deleted = voicebank.url }.tint(.red) }
-                        .contextMenu { preparation(of: voicebank) }
+                        .buttonStyle(.borderless)
                     }
                 }
             }

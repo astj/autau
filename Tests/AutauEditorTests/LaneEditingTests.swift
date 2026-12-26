@@ -211,13 +211,12 @@ struct LaneEditingTests {
 
     // MARK: What there is
 
-    @Test func lanesOfRenderers() {
-        #expect(LaneKind.allCases.count == 7 && LaneKind.allCases.first == .phonemes)
-        let withoutGrowl = LaneKind.allCases.filter { $0 != .curve(.growl) }
-        #expect(Instrument.RendererName.classic.lanes(resampler: .hifisampler) == LaneKind.allCases)
-        #expect(Instrument.RendererName.classic.lanes(resampler: .worldline) == withoutGrowl)
+    @Test func curvesOfRenderers() {
+        let withoutGrowl = CurveExpression.allCases.filter { $0 != .growl }
+        #expect(Instrument.RendererName.classic.curves(resampler: .hifisampler) == CurveExpression.allCases)
+        #expect(Instrument.RendererName.classic.curves(resampler: .worldline) == withoutGrowl)
         // It is only kept for CLASSIC.
-        #expect(Instrument.RendererName.worldlineR.lanes(resampler: .hifisampler) == withoutGrowl)
+        #expect(Instrument.RendererName.worldlineR.curves(resampler: .hifisampler) == withoutGrowl)
     }
 
     #if canImport(SwiftUI)
@@ -227,8 +226,8 @@ struct LaneEditingTests {
         var document = Instrument.Document()
         document.score = content.score
         model.open(document)
-        model.settings.lane = .curve(.tension)
-        var drag = try #require(model.beginLaneDrag(at: point(100, 40, .tension), layout: layout))
+        model.settings.show(.tension)
+        var drag = model.beginStroke(at: point(100, 40, .tension), layout: layout)
         for tick in [200.0, 300, 400] { model.show(drag.content(at: point(tick, 40, .tension))) }
         #expect(model.document.score[.tension].isEmpty && !model.content.score[.tension].isEmpty)
         model.endDrag(drag.content(at: point(500, 40, .tension)))

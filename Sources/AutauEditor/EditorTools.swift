@@ -2,49 +2,76 @@
 import AutauCore
 import SwiftUI
 
-/// What is needed for editing notes, under the toolbar.
+/// What is needed for editing notes, under the toolbar. Only the middle depends on the tool, so that nothing else moves.
 struct EditorTools: View {
     @ObservedObject var model: EditorModel
-    /// Whether keys are for typing elsewhere.
-    var isTyping: Bool
-    @State private var isShowingVoice = false
+    /// Whether there is no room for the names of the panels.
+    var isNarrow: Bool
+    /// Whether the toolbar is in the same row.
+    var isLow: Bool
+    /// Whether the panels under the piano roll have room.
+    var hasRoomForPhonemes: Bool
+    var hasRoomForExpressions: Bool
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                tools
-                switch model.settings.tool {
-                case .select, .draw, .range: noteSettings
-                case .pitchPoint: pitchPointSettings
-                case .drawPitch: pitchPenSettings
+        HStack(spacing: 8) {
+            tools
+            grid
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    switch model.settings.tool {
+                    case .select:
+                        toggle("複数選択", "オンの間は、タップで音符を選択に足し引きし、なぞった範囲の音符を選びます。オフのときも、何もない所を長押ししてからなぞると範囲を選べます。",
+                               isOn: $model.settings.selectsSeveral)
+                    case .draw: length
+                    case .pitchPoint: pitchPointSettings
+                    case .drawPitch: pitchPenSettings
+                    }
                 }
-                Divider().frame(height: 20)
-                button("歌詞", "character.cursor.ibeam") { model.beginLyric(at: model.selection.first!) }
-                    .disabled(model.selection.isEmpty)
-                button("音符のプロパティ", "waveform.path") { isShowingVoice = true }
-                    .popover(isPresented: $isShowingVoice) { VoiceView(model: model) }
-                Toggle(isOn: $model.settings.isLaneShown) { Image(systemName: "chart.xyaxis.line") }
-                    .toggleStyle(.button)
-                    .accessibilityLabel("音素とカーブ")
-                    .help("音素のタイミングと、dynamics などのカーブを、ピアノロールの下に出します。")
-                button("すべて選択", "checkmark.rectangle.stack") { model.selectAll() }
-                    .keyboardShortcut(shortcut("a"))
-                    .disabled(model.document.score.notes.isEmpty)
-                button("コピー", "doc.on.doc") { model.copy() }
-                    .keyboardShortcut(shortcut("c"))
-                    .disabled(model.selection.isEmpty)
-                button("再生位置に貼り付け", "doc.on.clipboard") { model.paste() }
-                    .keyboardShortcut(shortcut("v"))
-                    .disabled(model.clipboard.isEmpty)
-                // With a pitch point selected, not the note that it belongs to.
-                button("削除", "trash") { model.change { $0.pitchPoint == nil ? $0.deleteSelection() : $0.deletePitchPoint() } }
-                    .keyboardShortcut(shortcut(.delete, modifiers: []))
-                    .disabled(model.pitchPoint == nil ? model.selection.isEmpty : !model.content.canDeletePitchPoint)
+                .frame(maxHeight: .infinity)
             }
-            .buttonStyle(.bordered)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .frame(maxWidth: isLow ? 110 : .infinity)
+            editMenu
+            HStack(spacing: 4) {
+                panel("音素", "character.textbox", "音素のタイミングを、ピアノロールの下に出します。", isOn: $model.settings.arePhonemesShown)
+                    .disabled(!hasRoomForPhonemes)
+                panel("表情", "chart.xyaxis.line", "dynamics などのカーブを、ピアノロールの下に出します。", isOn: $model.settings.areExpressionsShown)
+                    .disabled(!hasRoomForExpressions)
+                panel("プロパティ", "slider.horizontal.3", "音符ごとの値と、曲のデフォルト値を出します。", isOn: $model.settings.isPropertiesShown)
+            }
         }
+        .buttonStyle(.bordered)
+        .padding(.horizontal, 12)
+        .frame(height: isLow ? 40 : 46)
+        .fixedSize(horizontal: isLow, vertical: false)
+    }
+
+    private func panel(_ title: String, _ image: String, _ explanation: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            if isNarrow { Image(systemName: image) } else { Text(title) }
+        }
+        .toggleStyle(.button)
+        .fixedSize()
+        .help(explanation)
+        .accessibilityLabel(title)
+        .accessibilityHint(explanation)
+    }
+
+    private var editMenu: some View {
+        Menu {
+            Button("歌詞を編集") { model.editLyrics() }.disabled(model.document.score.notes.isEmpty)
+            Divider()
+            Button("切り取り") { model.cut() }.disabled(model.selection.isEmpty)
+            Button("コピー") { model.copy() }.disabled(model.selection.isEmpty)
+            Button("再生位置に貼り付け") { model.paste() }.disabled(model.clipboard.isEmpty)
+            Button("すべて選択") { model.selectAll() }.disabled(model.document.score.notes.isEmpty)
+            Divider()
+            Button("削除", role: .destructive) { model.delete() }.disabled(!model.canDelete)
+        } label: {
+            if isNarrow { Image(systemName: "pencil.and.list.clipboard") } else { Text("編集") }
+        }
+        .fixedSize()
+        .accessibilityLabel("編集")
     }
 
     /// Each as wide as its name, where a picker would make all as wide as the longest.
@@ -72,11 +99,29 @@ struct EditorTools: View {
         .fixedSize()
     }
 
-    @ViewBuilder
-    private var noteSettings: some View {
-        menu("Quantize", "音符の位置と長さをそろえる細かさ", selection: $model.settings.step, values: GridStep.allCases, title: \.title)
-        menu("Length", "ペンツールで書く音符の長さ", selection: $model.settings.noteLength, values: Self.lengths.map(\.ticks)) { ticks in
-            Self.lengths.first { $0.ticks == ticks }?.title ?? ""
+    private var grid: some View {
+        Menu {
+            Toggle("スナップ", isOn: $model.settings.isSnapOn)
+            // An iPad shows no help for what is touched.
+            Section("音符の位置と長さをそろえる細かさ") {
+                Picker("グリッド幅", selection: $model.settings.grid) {
+                    Text("自動　拡大率に合わせる").tag(GridStep?.none)
+                    ForEach(GridStep.allCases.filter { $0 != .free }, id: \.self) { Text("\($0.fraction)　\($0.title)").tag(GridStep?.some($0)) }
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            let width = model.settings.grid.map(\.fraction) ?? "自動 \(model.settings.gridStep.fraction)"
+            Text(isNarrow ? width : "グリッド幅 \(width)").strikethrough(!model.settings.isSnapOn).monospacedDigit()
+        }
+        .fixedSize()
+        .help("音符の位置と長さをそろえる細かさ")
+        .accessibilityLabel("グリッド幅: \(model.settings.gridStep.title)\(model.settings.isSnapOn ? "" : "、スナップなし")")
+    }
+
+    private var length: some View {
+        menu("Length", "タップで書く音符の長さ。なぞると、なぞった長さになります。", selection: $model.settings.noteLength, values: [nil] + Self.lengths.map(\.ticks)) { ticks in
+            Self.lengths.first { $0.ticks == ticks }?.title ?? "グリッド幅と同じ"
         }
     }
 
@@ -92,14 +137,9 @@ struct EditorTools: View {
              selection: Binding(get: { content.selectedPitchPoint?.shape ?? .sineInOut }, set: { shape in model.change { $0.setPitchShape(shape) } }),
              values: [.sineInOut, .linear, .sineIn, .sineOut], title: \.title)
             .disabled(content.selectedPitchPoint == nil)
-        button("点を削除", "minus.circle") { model.change { $0.deletePitchPoint() } }
-            .disabled(!content.canDeletePitchPoint)
         toggle("前の音符にスナップ", "音符のピッチを、前の音符の高さから始めます。",
                isOn: Binding(get: { content.snapsPitch ?? true }, set: { snaps in model.change { $0.setSnapsPitch(snaps) } }))
             .disabled(content.snapsPitch == nil)
-        Button("ピッチベンドをリセット") { model.change { $0.resetPitchBends() } }
-            .help("選んだ音符のピッチポイントを、最初の形に戻します。")
-            .disabled(content.selection.isEmpty)
     }
 
     @ViewBuilder
@@ -133,17 +173,6 @@ struct EditorTools: View {
         (1920, "全音符"), (960, "2分音符"), (720, "付点4分音符"), (480, "4分音符"), (360, "付点8分音符"), (240, "8分音符"), (120, "16分音符"), (60, "32分音符"),
     ]
 
-    /// Not while a lyric is typed, where these keys edit the text.
-    private func shortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> KeyboardShortcut? {
-        isTyping || model.lyricIndex != nil ? nil : KeyboardShortcut(key, modifiers: modifiers)
-    }
-
-    private func button(_ title: String, _ image: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: image) }
-            .accessibilityLabel(title)
-            .help(title)
-    }
-
     private func menu<Value: Hashable>(_ name: String, _ explanation: String, selection: Binding<Value>, values: [Value],
                                        title: @escaping (Value) -> String) -> some View {
         Menu {
@@ -168,7 +197,6 @@ private extension EditorTool {
         switch self {
         case .select: "選択ツール"
         case .draw: "ペンツール"
-        case .range: "範囲選択"
         case .pitchPoint: "ピッチポイントツール"
         case .drawPitch: "ピッチ描画ツール"
         }
@@ -189,14 +217,21 @@ struct ToolHelp: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("\(title)の説明")
             .help(text)
-            .popover(isPresented: $isShown) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(title).font(.headline)
-                    Text(text).fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(width: 380, alignment: .leading)
-                .padding()
-            }
+            .popover(isPresented: $isShown) { Explanation(title: title, text: text) }
+    }
+}
+
+struct Explanation: View {
+    var title: String
+    var text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 380, alignment: .leading)
+        .padding()
     }
 }
 
@@ -223,5 +258,8 @@ private extension GridStep {
         case .free: "なし"
         }
     }
+
+    /// Of a whole note.
+    var fraction: String { "1/\(4 * TimeAxis.ticksPerQuarter / rawValue)" }
 }
 #endif

@@ -6,13 +6,17 @@ import Foundation
 struct PianoRollLayout: Equatable {
     static let tones = 0...127
     static let pointsPerQuarterRange: ClosedRange<CGFloat> = 6...240
+    static let rowHeightRange: ClosedRange<CGFloat> = 12...60
     /// Songs have no time signature yet, so bars are of 4/4.
     static let quartersPerBar = 4
 
     var pointsPerQuarter: CGFloat = 56 {
         didSet { pointsPerQuarter = min(max(pointsPerQuarter, Self.pointsPerQuarterRange.lowerBound), Self.pointsPerQuarterRange.upperBound) }
     }
-    var rowHeight: CGFloat = 20
+    /// Tall enough to take notes with a finger. Two octaves fit at the lowest.
+    var rowHeight: CGFloat = 28 {
+        didSet { rowHeight = min(max(rowHeight, Self.rowHeightRange.lowerBound), Self.rowHeightRange.upperBound) }
+    }
 
     var height: CGFloat { CGFloat(Self.tones.count) * rowHeight }
 
@@ -68,8 +72,8 @@ struct PianoRollLayout: Equatable {
         var barNumber: Int?
     }
 
-    /// The vertical lines between two positions: parts of beats where there is room, and fewer than all bars where there is not.
-    func lines(from left: CGFloat, to right: CGFloat) -> [Line] {
+    /// The vertical lines between two positions: those of the grid where there is room, and fewer than all bars where there is not.
+    func lines(from left: CGFloat, to right: CGFloat, grid: GridStep = .eighth) -> [Line] {
         guard right >= left, left.isFinite, right.isFinite else { return [] }
         let barWidth = pointsPerQuarter * CGFloat(Self.quartersPerBar)
         var barsPerLine = 1
@@ -77,8 +81,7 @@ struct PianoRollLayout: Equatable {
         var barsPerNumber = barsPerLine
         while barWidth * CGFloat(barsPerNumber) < 44 { barsPerNumber *= 2 }
         let ticksPerBar = Self.quartersPerBar * TimeAxis.ticksPerQuarter
-        let step = [4, 2, 1].first { pointsPerQuarter / CGFloat($0) >= ($0 == 1 ? 10 : 20) }.map { TimeAxis.ticksPerQuarter / $0 }
-            ?? barsPerLine * ticksPerBar
+        let step = [grid.rawValue, TimeAxis.ticksPerQuarter].first { x(ofTick: Double($0)) >= 10 } ?? barsPerLine * ticksPerBar
         let first = Int((max(left, 0) / x(ofTick: Double(step))).rounded(.up)) * step
         let last = right < 0 ? -1 : Int(tick(atX: right).rounded(.down))
         return stride(from: first, through: last, by: step).map { tick in
@@ -97,6 +100,12 @@ struct PianoRollLayout: Equatable {
         let ticksPerBar = Self.quartersPerBar * TimeAxis.ticksPerQuarter
         return CGPoint(x: x(ofTick: Double(first / ticksPerBar * ticksPerBar)),
                        y: min(max(y(ofTone: middle) + (rowHeight - visibleHeight) / 2, 0), max(0, height - visibleHeight)))
+    }
+
+    /// Bar and beat, from 1.
+    static func place(ofTick tick: Int) -> String {
+        let bar = quartersPerBar * TimeAxis.ticksPerQuarter
+        return "\(tick / bar + 1) 小節 \(String(format: "%.4g", Double(tick % bar) / Double(TimeAxis.ticksPerQuarter) + 1)) 拍"
     }
 
     static func isBlackKey(_ tone: Int) -> Bool { [1, 3, 6, 8, 10].contains(tone % 12) }

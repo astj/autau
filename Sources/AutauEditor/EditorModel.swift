@@ -8,9 +8,15 @@ import UniformTypeIdentifiers
 /// Plays the song where no host does.
 @MainActor
 public protocol EditorPlayer: AnyObject {
-    /// From a position in seconds from the start of the song.
-    func play(_ instrument: Instrument, from seconds: Double)
+    /// In seconds from the start of the song.
+    /// - Parameters:
+    ///   - end: where it stops, if it does before `stop`.
+    ///   - loopStart: where it goes on from there instead.
+    func play(_ instrument: Instrument, from seconds: Double, until end: Double?, loopStart: Double?)
     func stop()
+    /// Gets ready for tones that sound while nothing plays.
+    func wake()
+    func setMetronome(_ isOn: Bool)
 }
 
 /// What the window shows of an `Instrument`, which hosts and background threads change too.
@@ -52,8 +58,37 @@ public final class EditorModel: ObservableObject {
     /// Where playing starts, in seconds from the start of the song. Hosts have their own.
     @Published var cursor = 0.0
     @Published var settings = EditorSettings() {
-        didSet { if settings.tool != oldValue.tool { pitchPoint = nil } }
+        didSet {
+            guard settings.tool != oldValue.tool else { return }
+            pitchPoint = nil
+            isBarHidden = false
+        }
     }
+    /// In ticks. Without one, looping goes from the start of the song to its end.
+    @Published private(set) var loop: Range<Int>?
+    @Published private(set) var isLooping = false
+    @Published var isMetronomeOn = false {
+        didSet { player?.setMetronome(isMetronomeOn) }
+    }
+    /// Whether notes sound while they are written or moved.
+    @Published var isGuideOn = UserDefaults.standard.object(forKey: guideKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(isGuideOn, forKey: Self.guideKey) }
+    }
+    private static let guideKey = "guideTone"
+    private var guideTone: Int?
+    private var guideEnd: Task<Void, Never>?
+    /// What is played in place of the whole song, in ticks.
+    private var part: (end: Int, loopStart: Int?)?
+    /// Whether the bar for the selected notes would only be in the way, as while writing one after the other.
+    @Published private(set) var isBarHidden = false
+    /// Whether text is typed somewhere, for which the keys are then.
+    @Published var isTyping = false
+    /// A note to scroll to. Goes up with each time.
+    @Published private(set) var revealed: (note: Int, count: Int) = (0, 0)
+    /// The phoneme whose alias is being typed.
+    @Published private(set) var aliasPlace: PhonemePlace?
+    /// Whether the lyrics of several notes are being typed.
+    @Published var isEditingLyrics = false
     /// Indices of notes in what `content` shows.
     @Published private(set) var selection: IndexSet = []
     @Published private(set) var pitchPoint: PitchPointIndex?
@@ -118,7 +153,7 @@ public final class EditorModel: ObservableObject {
             selection = IndexSet(selection.filter { $0 < document.score.notes.count })
             if let index = lyricIndex, index >= document.score.notes.count { lyricIndex = nil }
             // The player goes by the tempos it was started with.
-            if changesTempo, status.isPlaying { player?.play(instrument, from: playhead) }
+            if changesTempo, status.isPlaying { start(from: playhead) }
         }
         let session = instrument.session.status
         let kernel = instrument.session.kernel.status
@@ -168,18 +203,42 @@ public final class EditorModel: ObservableObject {
         status.unread = instrument.unread
         status.isPositionMissing = isPositionMissing?() ?? false
         if status != self.status { self.status = status }
-        if status.isPlaying, player != nil, kernel.seconds > songEnd + 0.5 { player?.stop() }
+        if status.isPlaying, player != nil, part == nil, kernel.seconds > songEnd + 0.5 { player?.stop() }
     }
 
     private var songEnd: Double { timeAxis.milliseconds(atTick: PianoRollLayout.end(of: document.score)) / 1000 }
+
+    // MARK: Playing
 
     func togglePlaying() {
         if status.isPlaying {
             stop()
         } else {
-            player?.play(instrument, from: cursor)
+            part = nil
+            if isLooping {
+                let loop = loopRange
+                part = (loop.upperBound, loop.lowerBound)
+                let tick = timeAxis.tick(atMilliseconds: cursor * 1000)
+                if !loop.contains(tick) { return start(from: seconds(atTick: loop.lowerBound)) }
+            }
+            start(from: cursor)
         }
     }
+
+    /// Only the selected notes and what is between them.
+    func playSelection() {
+        let notes = selection.filter(document.score.notes.indices.contains).map { document.score.notes[$0] }
+        guard let first = notes.first, let end = notes.map(\.end).max() else { return }
+        let begin = max(0, first.position)
+        part = (max(end, begin), isLooping ? begin : nil)
+        start(from: seconds(atTick: begin))
+    }
+
+    private func start(from seconds: Double) {
+        player?.play(instrument, from: seconds, until: part.map { self.seconds(atTick: $0.end) }, loopStart: part?.loopStart.map(self.seconds))
+    }
+
+    private func seconds(atTick tick: Int) -> Double { timeAxis.milliseconds(atTick: tick) / 1000 }
 
     /// The kernel takes a moment to notice; until then nothing here may start the player again.
     private func stop() {
@@ -190,17 +249,87 @@ public final class EditorModel: ObservableObject {
     /// Goes on from there when playing.
     func moveCursor(to seconds: Double) {
         cursor = max(0, seconds)
-        if status.isPlaying { player?.play(instrument, from: cursor) }
+        guard status.isPlaying else { return }
+        // Beyond the end of a part there is only the rest of the song.
+        if let end = part?.end, cursor >= self.seconds(atTick: end) { part = nil }
+        start(from: cursor)
     }
 
+    func moveCursor(bySteps steps: Int) {
+        let step = settings.gridStep.rawValue
+        moveCursor(to: seconds(atTick: max(0, settings.gridStep.rounded(Double(cursorTick)) + steps * step)))
+    }
+
+    /// What looping goes round: what was chosen, or the whole song up to the end of its last bar.
+    private var loopRange: Range<Int> {
+        if let loop { return loop }
+        let bar = PianoRollLayout.quartersPerBar * TimeAxis.ticksPerQuarter
+        return 0..<max(1, (PianoRollLayout.end(of: document.score) + bar - 1) / bar) * bar
+    }
+
+    func setLooping(_ isOn: Bool) {
+        isLooping = isOn
+        updatePart()
+    }
+
+    /// Choosing a range is for looping it.
+    func setLoop(_ range: Range<Int>?) {
+        loop = range.flatMap { $0.isEmpty ? nil : $0 }
+        isLooping = loop != nil
+        updatePart()
+    }
+
+    private func updatePart() {
+        guard status.isPlaying else { return }
+        part = isLooping ? (loopRange.upperBound, loopRange.lowerBound) : nil
+        let tick = timeAxis.tick(atMilliseconds: playhead * 1000)
+        start(from: isLooping && !loopRange.contains(tick) ? seconds(atTick: loopRange.lowerBound) : playhead)
+    }
+
+    // MARK: Guide tones
+
+    /// - Parameter seconds: nil until `endGuide`.
+    func guide(_ tone: Int, for seconds: Double? = nil) {
+        guideEnd?.cancel()
+        guideTone = tone
+        player?.wake()
+        instrument.session.kernel.setGuide(frequency: 440 * pow(2, Double(tone - 69) / 12))
+        guard let seconds else { return }
+        guideEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { self?.endGuide() }
+        }
+    }
+
+    func endGuide() {
+        guard guideTone != nil else { return }
+        guideTone = nil
+        guideEnd?.cancel()
+        instrument.session.kernel.setGuide(frequency: 0)
+    }
+
+    /// For notes that are touched. The song is enough while it plays.
+    private func guideNote(_ tone: Int?, for seconds: Double? = nil) {
+        guard isGuideOn, !status.isPlaying, let tone, PianoRollLayout.tones.contains(tone), seconds != nil || tone != guideTone else { return }
+        guide(tone, for: seconds)
+    }
+
+    // MARK: Changes
+
     public func edit(_ body: (inout Score) -> Void) {
-        instrument.editScore(body)
+        instrument.editScore(selection: selection, body)
         refresh()
     }
 
     func setRenderer(_ renderer: Instrument.RendererName) {
         guard document.renderer ?? Instrument.RendererName.usual.rawValue != renderer.rawValue else { return }
         instrument.setRenderer(renderer)
+        refresh()
+    }
+
+    func setUsesLyricsAsAliases(_ uses: Bool) {
+        guard document.usesLyricsAsAliases != uses else { return }
+        instrument.setUsesLyricsAsAliases(uses)
         refresh()
     }
 
@@ -216,12 +345,19 @@ public final class EditorModel: ObservableObject {
         refresh()
     }
 
+    /// With the tempo that is there already, to be changed then.
+    func addTempo(at tick: Int) {
+        let bpm = document.score.tempos.last { $0.position <= tick }?.bpm ?? 120
+        edit { $0.setTempo(bpm, at: tick) }
+    }
+
     // MARK: Notes
 
     /// What to show: the song, or what a drag makes of it.
     var content: EditorContent { preview ?? EditorContent(score: document.score, selection: selection, pitchPoint: pitchPoint) }
 
     private func apply(_ content: EditorContent) {
+        isBarHidden = settings.tool == .draw && content.score.notes.count > document.score.notes.count
         edit { $0 = content.score }
         selection = content.selection
         pitchPoint = content.pitchPoint
@@ -235,27 +371,47 @@ public final class EditorModel: ObservableObject {
         apply(content)
     }
 
-    func tap(at point: CGPoint, layout: PianoRollLayout) {
+    /// - Parameter isLong: only selects, where a short tap may do more.
+    func tap(at point: CGPoint, layout: PianoRollLayout, isLong: Bool = false) {
         endLyric()
         switch settings.tool {
         case .pitchPoint: return apply(content.tappedPitch(at: point, layout: layout, timeAxis: timeAxis))
         case .drawPitch: return
-        case .select, .draw, .range: break
+        case .select, .draw: break
         }
         switch content.tapped(at: point, layout: layout, settings: settings) {
-        case .content(let content): apply(content)
-        case .editLyric(let index): beginLyric(at: index)
+        case .content(let content):
+            apply(content)
+            guideNote(content.singleNote.map { content.score.notes[$0].tone }, for: 0.25)
+        case .editLyric(let index): if !isLong { beginLyric(at: index) }
         }
     }
 
     func beginDrag(at point: CGPoint, layout: PianoRollLayout) -> (any EditorDrag)? {
         endLyric()
-        return switch settings.tool {
-        case .pitchPoint: PitchPointDrag(from: point, content: content, layout: layout, timeAxis: timeAxis)
-        case .drawPitch: PitchStroke(from: point, content: content, layout: layout, settings: settings)
-        case .select, .draw, .range: NoteDrag(from: point, content: content, layout: layout, settings: settings)
+        switch settings.tool {
+        case .pitchPoint: return PitchPointDrag(from: point, content: content, layout: layout, timeAxis: timeAxis)
+        case .drawPitch: return PitchStroke(from: point, content: content, layout: layout, settings: settings)
+        case .select, .draw:
+            if hasVibratoHandles, let drag = VibratoDrag(from: point, content: content, layout: layout) { return drag }
+            let drag = NoteDrag(from: point, content: content, layout: layout, settings: settings)
+            // So that undoing the drag leaves the note selected.
+            selection = drag.selection
+            return drag
         }
     }
+
+    /// Selects with a rectangle, whatever is where it begins.
+    func beginRange(at point: CGPoint, layout: PianoRollLayout) -> (any EditorDrag)? {
+        endLyric()
+        return NoteDrag(rangeFrom: point, content: content, layout: layout, settings: settings)
+    }
+
+    /// For what a drag has hold of, on its way.
+    func hear(_ drag: any EditorDrag, at point: CGPoint) { guideNote((drag as? NoteDrag)?.tone(at: point)) }
+
+    /// Below the selected note.
+    var hasVibratoHandles: Bool { settings.tool == .select && settings.isVibratoShown && lyricIndex == nil }
 
     func show(_ content: EditorContent?) {
         let old = self.content.score
@@ -270,46 +426,123 @@ public final class EditorModel: ObservableObject {
         show(nil)
     }
 
-    // MARK: Lane
+    // MARK: Phonemes and expressions
 
-    var lanes: [LaneKind] { status.renderer.lanes(resampler: status.resampler) }
+    var expressions: [CurveExpression] { status.renderer.curves(resampler: status.resampler) }
 
-    /// What the lane shows.
-    var lane: LaneKind { lanes.contains(settings.lane) ? settings.lane : .phonemes }
+    /// What the panel shows.
+    var expression: CurveExpression { expressions.contains(settings.expression) ? settings.expression : .dynamics }
 
-    func beginLaneDrag(at point: CGPoint, layout: LaneLayout) -> (any EditorDrag)? {
+    func beginPhonemeDrag(at point: CGPoint, layout: LaneLayout) -> PhonemeDrag? {
         endLyric()
-        return switch lane {
-        case .phonemes: PhonemeDrag(from: point, content: content, places: status.phonemes, layout: layout)
-        case .curve(let expression): LaneStroke(from: point, content: content, expression: expression, layout: layout, pen: settings.lanePen)
-        }
+        return PhonemeDrag(from: point, content: content, places: status.phonemes, layout: layout)
     }
 
-    func tapLane(at point: CGPoint, layout: LaneLayout) {
+    func beginStroke(at point: CGPoint, layout: LaneLayout) -> LaneStroke {
         endLyric()
-        guard lane == .phonemes else { return }
+        return LaneStroke(from: point, content: content, expression: expression, layout: layout, pen: settings.curvePen)
+    }
+
+    func tapPhoneme(at point: CGPoint, layout: LaneLayout) {
+        endLyric()
         apply(content.tappedPhoneme(at: point, in: status.phonemes, layout: layout))
     }
 
-    func doubleTapLane(at point: CGPoint, layout: LaneLayout) {
-        guard lane == .phonemes, let index = layout.hitPhoneme(at: point, in: status.phonemes) else { return }
-        let place = status.phonemes[index]
-        guard content.change(of: place) != nil else { return }
-        change { $0.resetPhoneme(place) }
+    /// nil where there is none.
+    func phoneme(at point: CGPoint, layout: LaneLayout) -> PhonemePlace? {
+        layout.hitPhoneme(at: point, in: status.phonemes).map { status.phonemes[$0] }
+    }
+
+    func beginAlias(of place: PhonemePlace) {
+        endLyric()
+        aliasPlace = place
+    }
+
+    /// - Parameter alias: nil to leave it.
+    func endAlias(_ alias: String?) {
+        guard let place = aliasPlace else { return }
+        aliasPlace = nil
+        guard let alias, alias != place.alias else { return }
+        change { $0.setAlias(alias, of: place) }
+    }
+
+    // MARK: Notes that cannot be sung
+
+    /// Goes to the next one after the selected notes, or to the first.
+    func showNextProblem() {
+        endLyric()
+        let indices = status.problems.keys.sorted()
+        guard let index = indices.first(where: { $0 > selection.last ?? -1 }) ?? indices.first, document.score.notes.indices.contains(index) else { return }
+        // Of the tools, those for notes show what is selected.
+        if settings.tool != .draw { settings.tool = .select }
+        isBarHidden = false
+        pitchPoint = nil
+        selection = [index]
+        reveal(index)
+    }
+
+    /// Of the selected note.
+    var problem: String? { preview == nil ? content.singleNote.flatMap { status.problems[$0]?.title } : nil }
+
+    private func reveal(_ note: Int) { revealed = (note, revealed.count + 1) }
+
+    func revealSelection() {
+        if let first = selection.first { reveal(first) }
+    }
+
+    /// Changes which notes are selected, by keys.
+    func select(_ body: (inout EditorContent) -> Void) {
+        change(body)
+        revealSelection()
+        guideNote(content.singleNote.map { document.score.notes[$0].tone }, for: 0.25)
     }
 
     // MARK: Clipboard
 
     func copy() { clipboard = content.copied }
 
+    func cut() {
+        copy()
+        change { $0.deleteSelection() }
+    }
+
+    /// With a pitch point selected, not the note that it belongs to.
+    func delete() { change { $0.pitchPoint == nil ? $0.deleteSelection() : $0.deletePitchPoint() } }
+
+    var canDelete: Bool { pitchPoint == nil ? !selection.isEmpty : content.canDeletePitchPoint }
+
+    /// At the cursor where that is in a note, or else in the middle.
+    func split() { change { $0.splitSelection(at: cursorTick, step: settings.gridStep) } }
+
     /// At the cursor, or at the host's position.
     func paste() {
         change { $0.paste(clipboard, at: cursorTick) }
     }
 
-    func selectAll() { selection = IndexSet(document.score.notes.indices) }
+    func selectAll() {
+        change { $0.selection = IndexSet($0.score.notes.indices) }
+    }
 
     // MARK: Lyrics
+
+    /// In place for one note, and all together for several, or for the whole song when none is selected.
+    func editLyrics() {
+        if let index = content.singleNote { beginLyric(at: index) } else { isEditingLyrics = !document.score.notes.isEmpty }
+    }
+
+    /// The notes that `setLyrics` is for.
+    var notesForLyrics: [Int] {
+        let selected = selection.filter(document.score.notes.indices.contains)
+        return selected.isEmpty ? Array(document.score.notes.indices) : selected
+    }
+
+    /// One syllable for each note.
+    func setLyrics(_ text: String) {
+        let notes = notesForLyrics
+        change { content in
+            for (index, syllable) in zip(notes, Score.syllables(of: text)) { content.score.notes[index].setLyric(syllable) }
+        }
+    }
 
     func beginLyric(at index: Int) {
         guard document.score.notes.indices.contains(index) else { return }
@@ -344,22 +577,33 @@ public final class EditorModel: ObservableObject {
     }
 
     func undo() {
-        forgetPlaces()
-        instrument.undo()
-        refresh()
+        endLyric()
+        come(back: instrument.undo)
     }
 
     func redo() {
-        forgetPlaces()
-        instrument.redo()
-        refresh()
+        endLyric()
+        come(back: instrument.redo)
     }
 
-    /// Other notes may be at these indices afterwards.
+    /// The notes that were selected in the score that comes back are so again.
+    private func come(back go: (IndexSet) -> IndexSet) {
+        aliasPlace = nil
+        pitchPoint = nil
+        let selection = go(selection)
+        refresh()
+        self.selection = IndexSet(selection.filter(document.score.notes.indices.contains))
+    }
+
+    /// Other notes are at these indices in another song.
     private func forgetPlaces() {
         lyricIndex = nil
+        aliasPlace = nil
         selection = []
         pitchPoint = nil
+        loop = nil
+        isLooping = false
+        part = nil
     }
 
     /// - Parameter isPicked: by the user, from anywhere.
@@ -403,9 +647,10 @@ public final class EditorModel: ObservableObject {
         if let openScore {
             openScore(score, singing)
         } else {
+            let selection = selection
             prepareForSong()
             // In order, as what synthesis says about notes goes by their indices.
-            instrument.setSong(score.limited, singing: singing)
+            instrument.setSong(score.limited, singing: singing, selection: selection)
             openedSongs += 1
             refresh()
         }
@@ -433,6 +678,18 @@ public final class EditorModel: ObservableObject {
         #if os(iOS)
         _ = url.startAccessingSecurityScopedResource()
         #endif
+    }
+}
+
+private extension RenderProblem.Kind {
+    var title: String {
+        switch self {
+        case .unknownAlias(let alias): "音源に「\(alias)」がありません"
+        case .overlappingNote: "前の音符と重なっています"
+        case .noDuration: "短すぎて鳴らせません"
+        case .unreadableSample(let name): "音源の「\(name)」を読めません"
+        case .tooLong: "フレーズが長すぎるか、曲の始めから離れすぎています"
+        }
     }
 }
 
