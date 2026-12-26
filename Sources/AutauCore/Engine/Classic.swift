@@ -171,18 +171,18 @@ struct ClassicItem: Hashable, Sendable {
     /// With the built-in resampler. Nothing when the item is not for it.
     func resample(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws -> [Float]? {
         guard case let .frequencies(pitch) = pitch else { return nil }
-        let frames = -Self.padding..<(pitch.count - Self.padding)
-        var features = try AnalyzedSegment.stretch(segment, frames: frames, source: source, cache: cache, classic: true).0
-        for i in features.f0.indices where features.f0[i] > Worldline.f0Floor {
-            features.f0[i] = pitch[i]
-        }
-        let voiced = Double(features.f0.count { $0 > 40 }) / Double(features.count)
-        let voice = Worldline.Voice(gender: .init(repeating: 0.5 + Double(segment.gender) * 0.005, count: features.count),
-                                   breathiness: .init(repeating: 0.5 + Double(flags.breathiness) * 0.005, count: features.count),
-                                   stretch: .init(repeating: 1, count: features.count))
-        let audio = source.engine.synthesize(features, voice: voice, seed: 0,
-                                         tension: 0.5 + Double(flags.tension) * 0.005,
-                                         voicing: Double(flags.voicing) * 0.01)
+        // The resampler refuses this, unlike the phrase synthesizers.
+        let totalMs = Double(source.samples.count) / Double(Worldline.sampleRate) * 1000
+        let endMs = segment.cutoff < 0 ? segment.offset - segment.cutoff : totalMs - segment.cutoff
+        if endMs > totalMs + 0.1 { throw PhraseSynthesizer.Failure.cutoffExceedsDuration }
+        let synthesizer = try PhraseSynthesizer(source.engine)
+        try synthesizer.setNote(segment, frames: -Self.padding..<(pitch.count - Self.padding),
+                                breathiness: 0.5 + Double(flags.breathiness) * 0.005, source: source, cache: cache)
+        try synthesizer.setPitch(pitch)
+        let f0 = synthesizer.f0
+        let voiced = Double(f0.count { $0 > 40 }) / Double(f0.count)
+        let audio = try synthesizer.synthesize(tension: 0.5 + Double(flags.tension) * 0.005,
+                                               voicing: Double(flags.voicing) * 0.01)
         let first = min(audio.count, Int(startMs * 44100 / 1000))
         let end = min(audio.count, first + Int(segment.stretchedLength * 44100 / 1000))
         let output = audio[first..<end]

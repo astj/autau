@@ -89,7 +89,8 @@ struct DamagedFileTests {
         do {
             _ = try problems(wav: WaveFile(samples: Array(Self.samples.prefix(count))).data(), engine: Self.engines[engine])
         } catch let error as RenderError {
-            #expect(error.underlying is AnalyzedSegment.Failure)
+            let failure = error.underlying as? PhraseSynthesizer.Failure
+            #expect(failure == .emptyRange || failure == .cutoffExceedsDuration)
         }
     }
 

@@ -87,9 +87,11 @@ Logic Pro
 | 音素のタイミング | `WorkGraph/DocValidationPipeline.cs` の `ValidatePhonemes` | 約 300 行。音の自然さを左右する |
 | ピッチ曲線 | `Render/RenderPhrase.cs` の `BuildNotePitches` | |
 | 合成への引数 | `Classic/ResamplerItem.cs` | |
-| フレーズ合成 | `Render/Worldline.cs` の `PhraseSynthV2` | 以前の C++ から C# に移っているので Swift 化が必要 |
+| フレーズ合成 | `Render/Worldline.cs` の `PhraseSynthV2` | 以前の C++ から C# に移っている。C++ に移し直して worldline-kit の `CPhrase` にある |
 | 分析・合成 | `cpp/worldline`, WORLD, libpyin | そのまま使う |
 | 音素化 | `OpenUtau.Plugin.Builtin/JapanesePresampPhonemizer.cs`, `Classic/Presamp.cs` | 連続音・CVVC の専用版は本家でも旧版扱いなので使わない |
+
+WORLDLINE の素材の切り出し、伸縮、クロスフェードと合成（R / R1.1 のフレーズと CLASSIC の音符）は worldline-kit の `CPhrase` にあり、Swift の `PhraseSynthesizer` がそれを呼ぶ。分析結果のキャッシュ、音源の読み込みと F0 は Swift に残る。差し替える前の Swift と 1 ビットも違わない（テスト用の 29 曲を R、R1.1（代わりの分離ネットワーク）、CLASSIC の `simple` と `convergence` で比較。確認済み、Linux。Mac と iPad は要実機確認）。
 
 CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は C++ のパッケージ [ou-classic-kit](https://github.com/astj/ou-classic-kit) に、分離モデルの前後の計算は worldline-kit の `CSeparation` にある。Swift はネットワークを動かし、メモリを見るところを受け持つ。差し替える前の Swift と同じ結果になる（確認済み、Linux）。Mac と iPad での組み立ては要実機確認。
 
@@ -431,11 +433,11 @@ iPad アプリ、AUv3 の拡張、Mac の v2 の部品、`autau-cli` で使え�
 ### 実装
 
 - **分離は差し替えられる部品。** `AutauCore` は ONNX Runtime を知らない。`SeparationNetwork`（スペクトルを渡すとマスクが返る）だけを決めてあり、前後の STFT と区切り方は worldline-kit の `CSeparation`（`Hnsep.cs` の移植）にあり、`HarmonicSeparator` がそれを呼ぶ。`Renderer` に `engine: .worldlineR11(HarmonicSeparator)` を渡せば R1.1、何も渡さなければ R。
-- **R と R1.1 は同じコードを通る。** `Worldline` は方式ごとの値（`.r`、`.r11`）になり、フレームの長さと、倍音側のスペクトルを持つかどうかを知っている。切り出し、伸縮、つなぎ、`g` / `B` / `Mod` は 1 か所だけにある。R の出力は、テスト用の 29 曲で変更前と 1 バイトも違わない。
+- **R と R1.1 は同じコードを通る。** `Worldline` は方式ごとの値（`.r`、`.r11`）になり、フレームの長さと、倍音側のスペクトルを持つかどうかを知っている。切り出し、伸縮、つなぎ、`g` / `B` / `Mod` は 1 か所（worldline-kit の `CPhrase`）だけにある。R の出力は、テスト用の 29 曲で変更前と 1 バイトも違わない。
 - **`AutauOnnx`** が ONNX Runtime を呼ぶ（`COnnxRuntime` は C の API の薄い包み）。CLI とテストでは共有ライブラリの場所を渡されて読み込み、静的にリンクする iPad アプリ（`app/Sources/COnnxLinked`）では `OrtGetApiBase` の戻り値を受け取る。C の関数ポインタのまま渡すと、Xcode 27.3 の Swift コンパイラが落ちる。Mac の部品は、バンドルの `Contents/Frameworks` に入れた共有ライブラリを、最初に分離が要るときに読み込む。
 - **雑音の種**は `Phrase.seed`。歌詞のエイリアス、位置、長さ、ピッチから作る固定のハッシュで、開き直しても、フレーズを動かしても同じ音になる。本家の `phrase.hash` とは値が違うので、雑音の波形も違う。比較のときだけ本家の種を渡す。
 - **同じものを同時に欲しがるスレッドは、最初の 1 つが作り終わるのを待つ**（`LimitedCache`）。前は両方が作っていたが、分離は重いので 1 回で済ませる。分離とボコーダー（11 章）は、合わせて同時に 1 つだけ動く。
-- **フレーズの長さの上限は 2 分**（R は 10 分）。合成のメモリは 1 秒あたり R が約 6 MB、R1.1 が約 18 MB（119 秒の 1 音で 2.3 GB）。
+- **フレーズの長さの上限は 2 分**（R は 10 分）。合成のメモリは、119 秒の 1 音で 1 秒あたり R が約 5 MB、R1.1 が約 14 MB（合わせて 1.7 GB。確認済み、Linux）。`CPhrase` にする前は約 6 MB と約 18 MB で、空きメモリを見積もる値（`Worldline.bytesPerSecond`）は余裕を持たせて前のままにしてある。
 
 `GlottalRd.cs` / `LfModel.cs`（R1.1 の tension）は、autau に tension がない間は要らない。足すときは ciglet（BSD）の表示が要る。
 

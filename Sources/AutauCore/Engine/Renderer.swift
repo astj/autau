@@ -98,11 +98,12 @@ public final class Renderer: Sendable {
         let samples: [Float]
         switch engine {
         case .worldlineR, .worldlineR11:
-            let segments = try phrase.segments.map { segment in
-                try withSource(segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
+            let synthesizer = try PhraseSynthesizer(engine.worldline)
+            for segment in phrase.segments {
+                try withSource(segment) { try synthesizer.add(segment, source: $0, cache: analyses) }
             }
-            let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
-            samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
+            try synthesizer.setPitch(phrase.f0)
+            samples = try synthesizer.synthesize(seed: seed)
         case let .classic(resampler, wavtool):
             let mixer = WavtoolMixer(wavtool)
             for segment in phrase.segments {

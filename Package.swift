@@ -33,7 +33,7 @@ let package = Package(
     targets: [
         // What runs on the audio thread.
         .target(name: "CRenderKernel"),
-        .target(name: "AutauCore", dependencies: ["CRenderKernel", .product(name: "COuWavtool", package: "ou-classic-kit"), .product(name: "CSeparation", package: "worldline-kit"), .product(name: "CWorldline", package: "worldline-kit"), "Yams"]),
+        .target(name: "AutauCore", dependencies: ["CRenderKernel", .product(name: "COuWavtool", package: "ou-classic-kit"), .product(name: "CPhrase", package: "worldline-kit"), .product(name: "CSeparation", package: "worldline-kit"), .product(name: "CWorldline", package: "worldline-kit"), "Yams"]),
         // The song being edited, and the window. Builds without a Mac too, except for the views.
         .target(name: "AutauEditor", dependencies: ["AutauCore", "CRenderKernel"]),
         .testTarget(name: "AutauEditorTests", dependencies: ["AutauCore", "AutauEditor"]),

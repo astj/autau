@@ -34,7 +34,8 @@ SOFTWARE.
 
 ## worldline-kit
 
-<https://github.com/astj/worldline-kit>: the synthesis engine of OpenUtau (MIT) with WORLD, libpyin and libgvps (BSD).
+<https://github.com/astj/worldline-kit>: the synthesis engine of OpenUtau (MIT) with WORLD, libpyin and libgvps (BSD),
+and the stretching and cross-fading of its WORLDLINE renderers, ported to C++.
 Fetched by Swift Package Manager; not in this repository. Its `THIRD_PARTY_NOTICES.md` has their license texts;
 `tools/build-component.sh` puts it into the component.
 

@@ -61,8 +61,11 @@ struct VoiceTests {
         for amount in [0, 50, 100] {
             let score = Score(notes: [Note(position: 0, duration: 960, tone: 57, lyric: "あ", expressions: [.modulation: Float(amount)])])
             let phrase = try #require(renderer.phrases(of: score).phrases.first)
-            let segment = try AnalyzedSegment(phrase.segments[0], source: wavy, cache: AnalysisCache(limit: 1 << 24))
-            let highest = try #require(segment.modulation.max())
+            let synthesizer = try PhraseSynthesizer(.r)
+            try synthesizer.add(phrase.segments[0], source: wavy, cache: AnalysisCache(limit: 1 << 24))
+            // What the pitch of each voiced frame gets multiplied by.
+            try synthesizer.setPitch([100])
+            let highest = try #require(synthesizer.f0.max()) / 100
             #expect(abs(highest - pow(1.1, Double(amount) / 100)) < 1e-9)
         }
     }
