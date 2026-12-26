@@ -95,7 +95,7 @@ case ("make-test-data", 2):
     }
 default:
     fail("""
-        usage: autau-cli render [--aliases] [<engine>] <voicebank folder> <file.ust|file.mid> <output.wav>
+        usage: autau-cli render [--aliases] [<engine>] <voicebank folder> <file.ust|file.ustx|file.mid> <output.wav>
                    --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
                    The engine is WORLDLINE-R, or one of these:
                    --r11 <folder>: WORLDLINE-R1.1, with what tools/fetch-hnsep.sh put into the folder

@@ -1,8 +1,16 @@
 # autau
 
-UTAU 音源を Logic Pro で歌わせる Audio Unit を目指す、開発初期のプロジェクトです。合成エンジンと音源まわりの処理は [OpenUtau](https://github.com/openutau/OpenUtau) を元にしています。
+UTAU 音源を Logic Pro で歌わせる Audio Unit です。開発中です。合成エンジンと音源まわりの処理は [OpenUtau](https://github.com/openutau/OpenUtau) を元にしています。
 
-今できるのは、ピアノロールでメロディを打ち込むか UST、USTX、MIDI ファイルから読み込み、歌詞を入れて、UTAU 音源で鳴らすところまでです。Logic を使わずに試せる iPad アプリもあります。Audio Unit は macOS の自動テストで Apple の検証ツール `auval` に合格していますが、**Logic Pro での動作はまだ確認していません。**設計と進み具合は [docs/design.md](docs/design.md) にあります。
+できること:
+
+- ピアノロールでメロディと歌詞を打ち込む。または UST、USTX、MIDI ファイルを読み込む
+- ピッチ（ピッチポイント、ピッチ描画）、ビブラート、音素の位置とエイリアス、表情カーブ（DYN、GENC など）、voice color を編集する
+- 単独音、連続音、CVVC の UTAU 音源で歌わせる。合成方法は WORLDLINE-R、WORLDLINE-R1.1、CLASSIC から選ぶ
+
+Logic を使わず、単独で動く iPad アプリもあります。
+
+Logic Pro では、プラグインの画面を開き、音源を選んで歌わせるところまで確かめました。再生位置・テンポ・ループへの追従、バウンス、プロジェクトの保存と復元は、自動テストだけで、Logic ではまだ確かめていません。対応しているのは日本語の音源で、1 つのプラグインで歌うのは 1 声です。設計と進み具合は [docs/design.md](docs/design.md) にあります。
 
 ## Audio Unit
 
@@ -13,11 +21,16 @@ tools/build-component.sh --install
 auval -v aumu utau Astj
 ```
 
-ソフトウェア音源の「astj」の中に「autau」として現れます。音源フォルダと、UST・USTX・MIDI のどれかのファイルを選ぶと、Logic の再生位置に合わせて歌います。テンポは曲のファイルに書かれたものを使うので、Logic のテンポを同じにしてください。
+ソフトウェア音源の「astj」の中に「autau」として現れます。音源フォルダを選び、曲を打ち込むか読み込んで、Logic を再生すると歌います。Logic の MIDI リージョンや鍵盤では歌いません。
+
+- 音源を選ぶと、macOS がフォルダへのアクセスを確認することがあります。許可すると読めます。
+- テンポは autau の曲のものを使います。Logic のテンポと同じにしてください。違うと画面で知らせます。
+- 歌詞は macOS 標準の日本語入力で入れられます。ATOK は、プラグインを動かす macOS の仕組みの制約で使えず、英字のまま入ります。その場合は、画面の設定で「ローマ字の歌詞をかなに変換」をオンにしてください。
+- まだ合成できていない音符は灰色になり、その間は鳴りません。合成した音は保存しないので、プロジェクトを開くたびに合成し直します。
 
 ## 合成方法
 
-OpenUtau と同じ WORLDLINE-R と CLASSIC から選べます。CLASSIC では Wavtool も選べます。初期値は WORLDLINE-R です。プラグインや iPad アプリを組み立てる前に次のコマンドで分離モデルと ONNX Runtime を取得しておくと（約 180 MB）、WORLDLINE-R1.1 も選べます。
+音源のメニューの「レンダラー」で、OpenUtau と同じ WORLDLINE-R と CLASSIC から選べます。CLASSIC では Wavtool も選べます。初期値は WORLDLINE-R です。プラグインや iPad アプリを組み立てる前に次のコマンドで分離モデルと ONNX Runtime を取得しておくと（約 180 MB）、WORLDLINE-R1.1 も選べます。
 
 ```
 tools/fetch-hnsep.sh
@@ -25,7 +38,7 @@ tools/fetch-hnsep.sh
 
 R1.1 は、初めて使う音の準備に 1 つ 1 秒ほどかかります。iPad のプラグインでメモリが足りないと出たときは、アプリの音源の一覧で音源を長押しし、「WORLDLINE-R1.1 の準備」をしてください。
 
-CLASSIC の Resampler に hifisampler も加えるには、代わりに次のコマンドを使います（R1.1 に要るものも入ります。合わせて約 280 MB）。合成には時間がかかります。
+CLASSIC の Resampler に hifisampler も加えるには、代わりに次のコマンドを使います（R1.1 に要るものも入ります。合わせて約 280 MB）。合成には時間がかかり、曲を読み込んですぐ再生すると、ほとんど鳴りません。
 
 ```
 tools/fetch-hifisampler.sh
@@ -35,7 +48,7 @@ tools/fetch-hifisampler.sh
 
 ## iPad アプリ
 
-曲を打ち込み、歌詞を入れ、鳴らし、保存して、wav に書き出せます。実機の iPad では、起動することだけを確かめてあります。Xcode が必要です。
+プラグインと同じ画面で曲を編集し、単独で鳴らし、保存して、wav に書き出せます。主にシミュレータで確かめていて、実機でも起動します。できる範囲で保守しています。組み立てには Xcode が必要です。
 
 ```
 tools/run-ipad-app.sh <シミュレータの UDID>
@@ -44,7 +57,7 @@ tools/run-ipad-app.sh --device <iPad の UDID>  # 実機。この Mac にある�
 
 音源は、zip ファイルか、`oto.ini` のあるフォルダのまま取り込めます。初めて開いたときは、機械で作ったテスト用の音源が入ります。
 
-アプリを入れると、AUv3 のソフトウェア音源「autau」も入ります（試作）。アプリに取り込んだ音源と曲を、DAW の中から選べます。確かめたのは、シミュレータと下の簡単なホストだけです。
+シミュレータでは、AUv3 のソフトウェア音源「autau」も一緒に入ります（試作）。アプリに取り込んだ音源と曲を、DAW の中から選べます。確かめたのは、シミュレータと下の簡単なホストだけです。
 
 ```
 tools/run-ipad-app.sh --host <シミュレータの UDID>
@@ -55,10 +68,10 @@ tools/run-ipad-app.sh --host <シミュレータの UDID>
 macOS と Linux で動きます。
 
 ```
-swift run -c release autau-cli render <音源フォルダ> <曲.ust または 曲.mid> <出力.wav>
+swift run -c release autau-cli render <音源フォルダ> <曲.ust、.ustx、.mid> <出力.wav>
 ```
 
-日本語の歌詞（かな・ローマ字）は、音源に合わせて連続音（`a か`）、CVVC（`a k` + `か`）、単独音のエイリアスに変換します。音源の `presamp.ini` にも対応しています。はじめからエイリアスで書かれた UST はそのまま歌います。変換を止めたいときは `--aliases` を付けます。`--r11 app/Frameworks` を付けると、上のコマンドで取得したものを使って WORLDLINE-R1.1 で合成します。
+日本語の歌詞（かな・ローマ字）は、音源に合わせて連続音（`a か`）、CVVC（`a k` + `か`）、単独音のエイリアスに変換します。音源の `presamp.ini` にも対応しています。はじめからエイリアスで書かれた UST はそのまま歌います。変換を止めたいときは `--aliases` を付けます。`--classic <convergence、coalesce、simple のどれか>` を付けると CLASSIC で、`--r11 app/Frameworks` を付けると、上のコマンドで取得したものを使って WORLDLINE-R1.1 で合成します。
 
 手元に音源がなくても、機械で作ったテスト用の音源と曲で試せます。
 
@@ -67,7 +80,7 @@ swift run -c release autau-cli make-test-data /tmp/autau-test
 swift run -c release autau-cli render /tmp/autau-test/voicebank /tmp/autau-test/plain.ust /tmp/plain.wav
 ```
 
-Classic の hifisampler でも歌わせられます。モデルは非営利限定なので、リポジトリには入れていません。先に `tools/fetch-hifisampler.sh` で取得します。
+CLASSIC の hifisampler でも歌わせられます。モデルは非営利限定なので、リポジトリには入れていません。先に `tools/fetch-hifisampler.sh` で取得します。
 
 ```
 swift run -c release autau-cli render --hifisampler app/Frameworks <音源フォルダ> <曲.ust> <出力.wav>

@@ -4,7 +4,7 @@ UTAU 音源を Logic Pro 上で歌わせる Audio Unit を作る。参照実装�
 
 記述の確度は次の 3 つで区別する。
 
-- **確認済み**: Linux の開発環境か macOS の CI で実際に動かした、またはソースを読んで確かめた
+- **確認済み**: Linux、Mac、iPad（シミュレータか実機）、macOS の CI のどれかで実際に動かした、またはソースを読んで確かめた
 - **資料**: 公式文書や開発者フォーラムで読んだだけ
 - **要実機確認**: Mac と Logic がないと分からない
 
@@ -102,7 +102,7 @@ CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は ou
 - **選び方と名前は OpenUtau のトラックと同じ。** 音源のメニューの「レンダラー」に今の名前（`WORLDLINE-R`、`WORLDLINE-R1.1`、`CLASSIC`）を出し、開くと一覧から選べる。初期値は WORLDLINE-R。新しい曲は、直前の曲の選択を引き継ぐ。OpenUtau と違い、変更は「元に戻す」の対象にしない（音源の変更と同じ扱い）。
 - **曲には名前の文字列で保存する**（`Instrument.Document.renderer`、省略可）。以前の曲はそのまま開ける。その場で使えない名前のときは WORLDLINE-R で鳴らして画面で知らせ、保存されている名前は変えない。
 - **方式を足すとき**は、`Renderer.Engine` と `Instrument.RendererName` に 1 つずつ足し、`Instrument.engine(of:)` でつなぐ。`Phrase.build` には `Engine` をそのまま渡しているので、方式ごとに要る値はそこで足せる。作り直せるものは `LimitedCache` に置く。`DamagedFileTests` の `engines` にも足す。
-- USTX に書かれたレンダラーの指定は、まだ読まない。
+- USTX に書かれたレンダラー、resampler、wavtool の指定も読む（4 章「編集の土台と MIDI」）。
 
 ### CLASSIC の選択と保存
 
@@ -158,7 +158,7 @@ CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は ou
 - UST の音量などの指定を、前後に付く子音（`a k`、`- s`）にも適用する（子音の速さは除く）
 - `- s` の長さを決めるとき、直前の音符が「+」で伸びている分も数える
 
-本物の UTAU 音源ではまだ試していない。手元環境に移ってから確認する。
+本物の UTAU 音源では、その後 Mac で、連続音の音源 1 つを歌わせた（7 章）。
 
 M1 の時点で反映していないもの（最初の 2 つは OpenUtau の WORLDLINE-R も同じ）:
 
@@ -314,7 +314,7 @@ AU の土台（4 章）を Logic に入れて、次を調べる。結果次第�
 
 残り（3〜6、8）は要実機確認。
 
-1. Swift を含む `.component` をコマンドラインだけで作り、`auval` と Logic に認識させられるか（`auval` までは CI で確認済み。残りは Logic）
+1. Swift を含む `.component` をコマンドラインだけで作り、`auval` と Logic に認識させられるか（確認済み）
 2. `~/Library` 配下、任意のフォルダ、外付けディスクのファイルを読めるか
 3. 再生位置・拍・テンポ・ループが正しく取れるか。停止中や途中からの再生ではどうか
 4. リージョンの note が正しい拍で届くか（キャプチャ方式の可否）。今は届いた note を捨てているので、調べるには記録する処理を足す
@@ -442,7 +442,7 @@ CI: `.github/workflows/macos.yml` が macOS でビルドとテストをし、`au
 |---|---|
 | 最初の版 | UST の読み込み（音符・歌詞・ピッチベンド・ビブラート・エンベロープ・テンポ）、UTAU 音源、マルチピッチ (prefix.map)、WORLDLINE-R、開始小節の指定、譜面の表示と歌詞の修正、保存とバウンス。1 インスタンス 1 声 |
 | 次 | 音素化（連続音、CVVC、presamp。済）、MIDI ファイルの読み込み（済）、プラグイン内での音符の追加・移動・長さ変更（済）、USTX の読み込み（済） |
-| その後 | ピッチの編集（済）、各種カーブの編集（済）、ボイスカラー（済）、再生中の MIDI の取り込み、WORLDLINE-R1.1（済）、CLASSIC、WORLDLINE-R2 |
+| その後 | ピッチの編集（済）、各種カーブの編集（済）、ボイスカラー（済）、再生中の MIDI の取り込み、WORLDLINE-R1.1（済）、CLASSIC（済）、WORLDLINE-R2 |
 | いつか | 外部 resampler / wavtool |
 | やらない（異論があれば見直す） | DiffSinger などの AI 音源、日本語以外の音素化、UTAU プラグイン、Expression Graph やスクリプト、複数トラックとミキサー、音源の作成・oto 編集、Windows / Linux 版 |
 
@@ -452,7 +452,7 @@ CI: `.github/workflows/macos.yml` が macOS でビルドとテストをし、`au
 
 ## 9. Mac で始めるとき
 
-ここまではすべて Linux のクラウド環境で作った。Logic ではまだ一度も試していない。下の 1 と 2 は済んだ（4 章）。5 は連続音の音源 1 つで、聴き比べ以外を済ませた（7 章）。
+はじめは Linux のクラウド環境で作り、2026-12-25 から Mac で進めている。下の 1 と 2 は済んだ（4 章）。4 は一部を Logic で確かめた（6 章）。5 は連続音の音源 1 つで、聴き比べ以外を済ませた（7 章）。
 
 1. `swift test -c release -Xswiftc -enable-testing` が通ることを見る。
 2. `tools/build-component.sh --install` で入れ、`auval -v aumu utau Astj` を通す。
