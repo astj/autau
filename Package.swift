@@ -46,7 +46,10 @@ let package = Package(
         // The network of WORLDLINE-R1.1. Not part of the Audio Unit, and ONNX Runtime itself is not included.
         .target(name: "COnnxRuntime", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
         .target(name: "AutauOnnx", dependencies: ["AutauCore", "COnnxRuntime"]),
-        .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauOnnx", "AutauTestKit"]),
+        // Another resampler for Classic, ported from Apache licensed code, so that it can be left out.
+        .target(name: "AutauHifi", dependencies: ["AutauCore"], exclude: ["LICENSE"]),
+        .testTarget(name: "AutauHifiTests", dependencies: ["AutauCore", "AutauHifi", "AutauOnnx", "AutauTestKit"]),
+        .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauHifi", "AutauOnnx", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.
         .target(name: "AutauTestKit", dependencies: ["AutauCore"]),
         .testTarget(name: "AutauCoreTests", dependencies: ["AutauCore", "AutauOnnx", "AutauTestKit", "CRenderKernel"], resources: [.copy("Reference")]),

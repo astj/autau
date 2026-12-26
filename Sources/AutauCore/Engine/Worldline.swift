@@ -25,7 +25,7 @@ struct Worldline {
     let longestPhraseMs: Double
     private let config: AnalysisConfig
 
-    private init(hopSize: Int, usesHarmonics: Bool, longestPhraseMs: Double) {
+    fileprivate init(hopSize: Int, usesHarmonics: Bool, longestPhraseMs: Double) {
         var config = AnalysisConfig()
         InitAnalysisConfig(&config, Int32(Self.sampleRate), Int32(hopSize), Int32(Self.fftSize))
         self.config = config
@@ -139,13 +139,22 @@ struct SourceSample {
         samples = try WaveFile(contentsOf: file).resampled(to: Worldline.sampleRate).samples
         peak = samples.lazy.map(abs).max() ?? 0
         harmonics = try separator?.harmonic(of: samples)
-        if let frequencies = FrequencyFile(forWav: file) {
-            f0 = Self.f0(from: frequencies, sampleCount: samples.count, engine: engine)
-        } else {
-            f0 = engine.estimateF0(samples)
-        }
+        f0 = Self.f0(of: samples, in: file, engine: engine)
         let voiced = f0.filter { $0 > Worldline.f0Floor }
         averageF0 = voiced.isEmpty ? 0 : voiced.reduce(0, +) / Double(voiced.count)
+    }
+
+    /// The pitch on other frames, for resamplers.
+    static func f0(of samples: [Float], in file: URL, hopSize: Int) -> [Double] {
+        f0(of: samples, in: file, engine: Worldline(hopSize: hopSize, usesHarmonics: false, longestPhraseMs: 0))
+    }
+
+    private static func f0(of samples: [Float], in file: URL, engine: Worldline) -> [Double] {
+        if let frequencies = FrequencyFile(forWav: file) {
+            f0(from: frequencies, sampleCount: samples.count, engine: engine)
+        } else {
+            engine.estimateF0(samples)
+        }
     }
 
     /// Above any voice; damaged files have such values, which the analysis cannot take.

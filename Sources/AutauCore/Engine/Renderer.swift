@@ -18,10 +18,10 @@ public final class Renderer: Sendable {
     public enum Engine: Sendable {
         case worldlineR
         case worldlineR11(HarmonicSeparator)
-        /// OpenUtau Classic with the built-in worldline resampler.
-        case classic(wavtool: Wavtool)
+        /// Classic of OpenUtau. The built-in worldline resampler makes the notes when there is no other one.
+        case classic(resampler: (any Resampler)? = nil, wavtool: Wavtool = .simple)
 
-        public static var classic: Self { .classic(wavtool: .simple) }
+        public static var classic: Self { .classic() }
 
         /// The frames it works on.
         var worldline: Worldline {
@@ -43,6 +43,14 @@ public final class Renderer: Sendable {
     private let analyses = AnalysisCache(limit: CacheLimit.bytes)
     /// What the resampler made of the notes. About three minutes of audio.
     private let resamples = LimitedCache<ClassicItem.ResampleKey, [Float]>(limit: 32 << 20)
+    /// What resamplers have asked for.
+    private let harmonics = LimitedCache<URL, [Float]>(limit: CacheLimit.bytes)
+    private let pitches = LimitedCache<PitchKey, [Double]>(limit: 8 << 20)
+
+    private struct PitchKey: Hashable {
+        var file: URL
+        var hopSize: Int
+    }
 
     public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), engine: Engine) {
         self.voicebank = voicebank
@@ -75,14 +83,16 @@ public final class Renderer: Sendable {
             }
             let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
             samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
-        case let .classic(wavtool):
+        case let .classic(resampler, wavtool):
             var output: [Float] = []
             var alignment = PhaseAlignment()
             for segment in phrase.segments {
-                guard let item = segment.classic, item.wavtool == wavtool else { throw Failure.incompatiblePhrase }
+                guard let item = segment.classic, item.wavtool == wavtool, item.isForWorldline == (resampler == nil) else {
+                    throw Failure.incompatiblePhrase
+                }
                 let key = item.resampleKey(for: segment)
                 let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.size }) {
-                    try withSource(of: segment) { try item.resample(segment, source: $0, cache: analyses) }
+                    try withSource(of: segment) { try resample(item, of: segment, source: $0, with: resampler) }
                 }
                 item.mix(audio, alignment: &alignment, into: &output)
             }
@@ -91,7 +101,26 @@ public final class Renderer: Sendable {
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
     }
 
-    private enum Failure: Error { case incompatiblePhrase }
+    private enum Failure: Error { case incompatiblePhrase, tooLongNote }
+
+    private func resample(_ item: ClassicItem, of segment: Phrase.Segment, source: SourceSample, with resampler: (any Resampler)?) throws -> [Float] {
+        guard !item.isTooLong else { throw Failure.tooLongNote }
+        let samples: [Float]?
+        if let resampler {
+            let (file, input) = (segment.file, source.samples)
+            samples = try item.item(for: segment, source: source, f0: { [pitches] hopSize in
+                pitches.value(for: PitchKey(file: file, hopSize: hopSize), bytes: { $0.count * MemoryLayout<Double>.size }) {
+                    SourceSample.f0(of: input, in: file, hopSize: hopSize)
+                }
+            }, harmonic: { [harmonics] separator in
+                try harmonics.value(for: file, bytes: { $0.count * MemoryLayout<Float>.size }) { try separator.harmonic(of: input) }
+            }).map { try resampler.resample($0) }
+        } else {
+            samples = try item.resample(segment, source: source, cache: analyses)
+        }
+        guard let samples else { throw Failure.incompatiblePhrase }
+        return ClassicItem.quantized(samples)
+    }
 
     private func withSource<T>(of segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {
         do {

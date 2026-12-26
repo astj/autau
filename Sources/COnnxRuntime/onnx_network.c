@@ -4,15 +4,12 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 struct aon_network {
     const OrtApi *api;
     OrtEnv *env;
     OrtSession *session;
     OrtMemoryInfo *memory;
-    char *input_name;
-    char *output_name;
 };
 
 aon_get_api_base aon_load_runtime(const char *library_path, char *message, size_t message_size) {
@@ -33,16 +30,6 @@ static bool ok(const OrtApi *api, OrtStatus *status, char *message, size_t messa
     return false;
 }
 
-typedef OrtStatus *(ORT_API_CALL *get_name)(const OrtSession *, size_t, OrtAllocator *, char **);
-
-static bool copy_name(aon_network *network, get_name get, OrtAllocator *allocator, char **copy, char *message, size_t message_size) {
-    const OrtApi *api = network->api;
-    char *name = NULL;
-    if (!ok(api, get(network->session, 0, allocator, &name), message, message_size)) return false;
-    *copy = strdup(name);
-    return ok(api, api->AllocatorFree(allocator, name), message, message_size) && *copy;
-}
-
 aon_network *aon_create(aon_get_api_base get_api_base, const char *model_path, int threads, char *message, size_t message_size) {
     const OrtApiBase *base = get_api_base();
     // Later runtimes still have the functions of this version.
@@ -55,7 +42,6 @@ aon_network *aon_create(aon_get_api_base get_api_base, const char *model_path, i
     if (!network) return NULL;
     network->api = api;
     OrtSessionOptions *options = NULL;
-    OrtAllocator *allocator = NULL;
     bool done = ok(api, api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "autau", &network->env), message, message_size)
         // Official builds of later versions report to Microsoft unless told not to.
         && ok(api, api->DisableTelemetryEvents(network->env), message, message_size)
@@ -64,10 +50,7 @@ aon_network *aon_create(aon_get_api_base get_api_base, const char *model_path, i
         // It would keep what the longest input needed.
         && ok(api, api->DisableCpuMemArena(options), message, message_size)
         && ok(api, api->CreateSession(network->env, model_path, options, &network->session), message, message_size)
-        && ok(api, api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &network->memory), message, message_size)
-        && ok(api, api->GetAllocatorWithDefaultOptions(&allocator), message, message_size)
-        && copy_name(network, api->SessionGetInputName, allocator, &network->input_name, message, message_size)
-        && copy_name(network, api->SessionGetOutputName, allocator, &network->output_name, message, message_size);
+        && ok(api, api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &network->memory), message, message_size);
     if (options) api->ReleaseSessionOptions(options);
     if (!done) {
         aon_destroy(network);
@@ -81,25 +64,33 @@ void aon_destroy(aon_network *network) {
     if (network->memory) network->api->ReleaseMemoryInfo(network->memory);
     if (network->session) network->api->ReleaseSession(network->session);
     if (network->env) network->api->ReleaseEnv(network->env);
-    free(network->input_name);
-    free(network->output_name);
     free(network);
 }
 
-bool aon_run(aon_network *network, const float *input, const int64_t *shape, size_t dimensions, float *output,
+bool aon_run(aon_network *network, const aon_tensor *inputs, size_t input_count, const aon_tensor *output,
              char *message, size_t message_size) {
+    enum { most_inputs = 4 };
+    if (input_count > most_inputs) {
+        snprintf(message, message_size, "%zu inputs are too many", input_count);
+        return false;
+    }
     const OrtApi *api = network->api;
-    size_t bytes = sizeof(float);
-    for (size_t i = 0; i < dimensions; i++) bytes *= (size_t)shape[i];
-    OrtValue *values[2] = {NULL, NULL};
-    // It does not write to the input. An output that is given has to have the right shape.
-    bool done = ok(api, api->CreateTensorWithDataAsOrtValue(network->memory, (void *)input, bytes, shape, dimensions,
-                                                            ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &values[0]), message, message_size)
-        && ok(api, api->CreateTensorWithDataAsOrtValue(network->memory, output, bytes, shape, dimensions,
-                                                       ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &values[1]), message, message_size)
-        && ok(api, api->Run(network->session, NULL, (const char *const *)&network->input_name, (const OrtValue *const *)&values[0], 1,
-                            (const char *const *)&network->output_name, 1, &values[1]), message, message_size);
-    for (int i = 0; i < 2; i++) {
+    // The output comes last.
+    OrtValue *values[most_inputs + 1] = {NULL};
+    const char *names[most_inputs];
+    bool done = true;
+    for (size_t i = 0; done && i <= input_count; i++) {
+        const aon_tensor *tensor = i < input_count ? &inputs[i] : output;
+        size_t bytes = sizeof(float);
+        for (size_t k = 0; k < tensor->dimensions; k++) bytes *= (size_t)tensor->shape[k];
+        if (i < input_count) names[i] = tensor->name;
+        done = ok(api, api->CreateTensorWithDataAsOrtValue(network->memory, tensor->values, bytes, tensor->shape, tensor->dimensions,
+                                                           ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &values[i]), message, message_size);
+    }
+    // An output that is given has to have the right shape.
+    done = done && ok(api, api->Run(network->session, NULL, names, (const OrtValue *const *)values, input_count,
+                                    &output->name, 1, &values[input_count]), message, message_size);
+    for (size_t i = 0; i <= input_count; i++) {
         if (values[i]) api->ReleaseValue(values[i]);
     }
     return done;

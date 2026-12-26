@@ -139,11 +139,11 @@ public struct Phrase: Hashable, Sendable {
         let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
                                         count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis,
                                         deviation: score.pitchDeviation)
-        if case let .classic(wavtool) = engine {
+        if case let .classic(resampler, wavtool) = engine {
             for (index, phoneme) in phonemes.enumerated() {
                 segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, score: score, pitches: pitches,
                                                       phraseStart: start, pitchStart: pitchStart, timeAxis: timeAxis,
-                                                      wavtool: wavtool)
+                                                      wavtool: wavtool, isForWorldline: resampler == nil)
             }
         }
         let frameMs = engine.worldline.frameMs

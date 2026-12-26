@@ -4,8 +4,11 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using NAudio.Wave;
 using OpenUtau.Api;
 using OpenUtau.Classic;
+using OpenUtau.Classic.Hifisampler;
+using OpenUtau.Core.Analysis;
 using OpenUtau.Core;
 using OpenUtau.Core.Doc;
 using OpenUtau.Core.Execution;
@@ -15,7 +18,7 @@ using OpenUtau.Core.Util;
 using OpenUtau.Core.WorkGraph;
 
 if (args.Length != 5) {
-    Console.Error.WriteLine("usage: reference <voicebank dir> <ust file> <output dir> japanese|aliases 10|11");
+    Console.Error.WriteLine("usage: reference <voicebank dir> <ust file> <output dir> japanese|aliases 10|11|hifisampler");
     return 2;
 }
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -65,6 +68,10 @@ var response = worker.RunAsync(() => PhonemizeWorkUnit.Shared.RunAsync(request).
 var state = new PartPhonemeState();
 Private("ApplyResponseToState", doc, trackDoc, partDoc, state, response);
 var phonemes = DocValidationPipeline.ValidatePhonemes(doc, trackDoc, partDoc, layout, singer, state.RawPhonemes);
+if (args[4] == "hifisampler") {
+    WriteHifisampler();
+    Environment.Exit(0);
+}
 var renderer = new WorldlineRenderer(int.Parse(args[4]));
 var source = PhraseSource.FromDoc(doc, trackDoc, partDoc, layout, phonemes, 0, singer, renderer);
 
@@ -161,6 +168,67 @@ File.WriteAllText(Path.Combine(outDir, "dump.json"), JsonSerializer.Serialize(du
 Console.WriteLine($"{partDoc.Notes.Length} notes, {phonemes.Phonemes.Length} phonemes, {phrases.Length} phrases, {mix.Length} samples");
 Environment.Exit(0);  // OpenUtau keeps foreground threads.
 return 0;
+
+// Writes what Hifisampler makes of each phoneme, with a voice that differs from note to note. ReferenceVoice in the tests
+// of autau has the same ones.
+void WriteHifisampler() {
+    var voices = new (float gender, float tension, float breathiness, float voicing)[] {
+        (0, 0, 0, 100), (30, 0, 0, 100), (0, 0, 50, 60), (0, 60, 0, 100), (-20, -40, -50, 90),
+    };
+    track.RendererSettings.resampler = HifisamplerResampler.name;
+    doc = MutableProjectBridge.FromMutable(project);
+    var source = PhraseSource.FromDoc(doc, doc.Tracks[0], partDoc, layout, phonemes, 0, singer, new ClassicRenderer());
+    var remaining = new Queue<int>(phonemes.Phonemes.Where(p => !p.Error).Select(p => p.NoteIndex));
+    var samples = new List<float>();
+    var counts = new List<int[]>();
+    foreach (var phrase in source?.BuildPhrases() ?? Array.Empty<RenderPhrase>()) {
+        counts.Add(phrase.phones.Select(phone => {
+            var item = new ResamplerItem(phrase, phone);
+            var voice = voices[remaining.Dequeue() % voices.Length];
+            float[] Curve(float value) => Enumerable.Repeat(value, item.pitches.Length).ToArray();
+            item.gender = Curve(voice.gender);
+            item.tension = Curve(voice.tension);
+            item.breathiness = Curve(voice.breathiness);
+            item.voicing = Curve(voice.voicing);
+            var result = ResampleWithoutNoise(item);
+            samples.AddRange(result);
+            return result.Length;
+        }).ToArray());
+    }
+    WriteFloats(Path.Combine(outDir, "resampled.f32"), samples.ToArray());
+    File.WriteAllText(Path.Combine(outDir, "counts.json"), JsonSerializer.Serialize(counts));
+    Console.WriteLine($"{counts.Sum(c => c.Length)} phonemes, {samples.Count} samples");
+}
+
+// The body of HifiSampler.Resample, but for the noise, which is another one each time.
+static float[] ResampleWithoutNoise(ResamplerItem item) {
+    var config = new HifiSamplerConfig();
+    var vocoder = HifiVocoder.Instance;
+    config.Validate(vocoder.Config);
+    float[] wave;
+    using (var stream = OpenUtau.Core.Format.Wave.OpenFile(item.inputFile)) {
+        wave = OpenUtau.Core.Format.Wave.GetSamples(stream.ToSampleProvider().ToMono(1, 0));
+    }
+    var flags = new HifiFlags(item.flags);
+    var timing = new HifiNoteTiming(config, HifiMelSpectrogram.FrameCount(wave.Length, config.OriginHopSize), item.velocity,
+        item.offset, item.consonant, item.cutoff, item.durRequired, flags.Has("e"));
+    var curves = timing.SourceCurves(item.tension, item.breathiness, item.voicing, item.gender, item.tone, item.pitches, item.tempo,
+        config.OriginHopSize);
+    var features = HifiFeatures.Generate(wave, curves, config, x => HnsepCache.Harmonic(item.inputFile, x, Hnsep.Instance.Harmonic),
+        () => Worldline.SourceF0(item.inputFile, wave, Worldline.InitAnalysisConfig(config.SampleRate, HifiRdTension.Hop, 2048)));
+    var mel = timing.RenderMel(features.Mel);
+    var times = mel.Select((_, i) => i * timing.Thop).ToArray();
+    var pitch = HifiNotePitch.Render(item.pitches, item.tone, item.tempo, timing.NewStart, times);
+    var audio = vocoder.Synthesize(mel, pitch.Select(p => 440 * Math.Pow(2, (p - 69) / 12)).ToArray());
+    int start = Math.Min(audio.Length, (int)(timing.NewStart * config.SampleRate));
+    int end = Math.Clamp((int)(timing.NewEnd * config.SampleRate), start, audio.Length);
+    double VoicedRatio() {
+        var analysis = Worldline.InitAnalysisConfig(config.SampleRate, 441, 2048);
+        return timing.VoicedRatio(Worldline.SourceF0(item.inputFile, wave, analysis), analysis.frame_ms / 1000, Worldline.ResamplerVoicedF0);
+    }
+    return HifiPostProcess.Apply(audio[start..end], features.Scale, flags, config, pitch, times, timing.NewStart, timing.NewEnd,
+        timing.LengthReq, item.volume, item.growl, item.tempo, HifiArray.MaxAbs(wave), VoicedRatio);
+}
 
 static void WriteFloats(string path, float[] samples) {
     var bytes = new byte[samples.Length * 4];

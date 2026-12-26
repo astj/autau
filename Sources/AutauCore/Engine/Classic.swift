@@ -2,7 +2,7 @@
 // Render/Worldline.cs (Resample), Classic/SharpWavtool.cs (simple), Format/Wave.cs
 import Foundation
 
-/// Additional inputs for a single Classic resample. Keep them in the phrase's sound key.
+/// Additional inputs for a single Classic resample and for its place in the phrase. Keep them in the phrase's sound key.
 struct ClassicItem: Hashable, Sendable {
     private struct Point: Hashable, Sendable {
         let x: Float
@@ -30,15 +30,35 @@ struct ClassicItem: Hashable, Sendable {
     }
     private let flags: Flags
 
-    /// Inputs to worldline only. Placement, phase correction and the envelope belong to the wavtool.
+    /// The pitch of the note, as the resampler takes it.
+    fileprivate enum Pitch: Hashable, Sendable {
+        /// Hz, per WORLD frame.
+        case frequencies([Double])
+        /// Cents from the tone, and the milliseconds from one to the next.
+        case bends([Int], tone: Int, interval: Double)
+
+        var bytes: Int {
+            switch self {
+            case let .frequencies(values): values.count * MemoryLayout<Double>.stride
+            case let .bends(values, _, _): values.count * MemoryLayout<Int>.stride
+            }
+        }
+    }
+
+    /// Whether it is for the built-in resampler.
+    var isForWorldline: Bool {
+        if case .frequencies = pitch { true } else { false }
+    }
+
+    /// Inputs to the resampler only. Placement, phase correction and the envelope belong to the wavtool.
     struct ResampleKey: Hashable, Sendable {
         let file: URL
         let offset, consonant, cutoff, stretchedLength: Double
         let velocity, volume, normalize, gender: Int
         fileprivate let flags: Flags
-        let pitch: [Double]
+        fileprivate let pitch: Pitch
 
-        var pitchBytes: Int { pitch.count * MemoryLayout<Double>.stride }
+        var pitchBytes: Int { pitch.bytes }
     }
 
     func resampleKey(for segment: Phrase.Segment) -> ResampleKey {
@@ -48,13 +68,17 @@ struct ClassicItem: Hashable, Sendable {
                     gender: segment.gender, flags: flags, pitch: pitch)
     }
 
-    private let pitch: [Double]
+    private let pitch: Pitch
     private let startMs: Double
 
     private static let padding = 2
+    /// Whether the resampler would have to make far more than what is heard of the note. Damaged oto entries ask for it.
+    let isTooLong: Bool
+    /// Above it, pitch gets coarser than every five ticks. Nothing is this fast, but damaged files say so.
+    private static let maximumBendTempo = 2000.0
 
     init(_ segment: Phrase.Segment, phoneme: Phoneme, score: Score, pitches: [Float], phraseStart: Double,
-         pitchStart: Int, timeAxis: TimeAxis, wavtool: Renderer.Wavtool) {
+         pitchStart: Int, timeAxis: TimeAxis, wavtool: Renderer.Wavtool, isForWorldline: Bool) {
         flags = Flags(score: score, note: phoneme.settings)
         // The envelope truncates the skip, while placement rounds it.
         let skip = segment.skip * 44100 / 1000
@@ -86,7 +110,8 @@ struct ClassicItem: Hashable, Sendable {
         startMs = start
 
         // The resampler's five-tick grid has a single tempo even across a tempo change.
-        let tempo = timeAxis.adjustedTempo(from: phoneme.position, to: phoneme.end)
+        let adjustedTempo = timeAxis.adjustedTempo(from: phoneme.position, to: phoneme.end)
+        let tempo = isForWorldline ? adjustedTempo : min(adjustedTempo, Self.maximumBendTempo)
         let resolution = Double(TimeAxis.ticksPerQuarter)
         let interval = Double(PitchCurve.interval)
         let step = 60_000 * interval / (tempo * resolution)
@@ -110,9 +135,16 @@ struct ClassicItem: Hashable, Sendable {
             return (cents - tone * 100).roundedToEven
         }
 
-        let frames = Int(ceil(segment.stretchedLength / frameMs)) + 2 * Self.padding
+        isTooLong = !(segment.stretchedLength < segment.length + 60_000)
+        guard isForWorldline else {
+            let bends = isTooLong ? [] : (0..<count).map { Int(clamping: bend($0)) }
+            pitch = .bends(bends, tone: phoneme.settings.tone, interval: step)
+            return
+        }
+
+        let frames = isTooLong ? 0 : Int(ceil(segment.stretchedLength / frameMs)) + 2 * Self.padding
         let bendStep = 60_000 / tempo / resolution * interval
-        pitch = (0..<frames).map { frame in
+        pitch = .frequencies((0..<frames).map { frame in
             var cents = 0.0
             if count > 0 {
                 let position = ((Double(frame) * frameMs - start) / bendStep).clamped(to: 0...Double(count - 1))
@@ -121,10 +153,23 @@ struct ClassicItem: Hashable, Sendable {
                 cents = bend(index) * (1 - fraction) + bend(Int(ceil(position))) * fraction
             }
             return min(MusicMath.toneToFrequency(tone + cents * 0.01), Phrase.maximumFrequency)
-        }
+        })
     }
 
-    func resample(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws -> [Float] {
+    /// For a resampler that is not built in.
+    func item(for segment: Phrase.Segment, source: SourceSample, f0: @escaping @Sendable (Int) -> [Double],
+              harmonic: @escaping @Sendable (HarmonicSeparator) throws -> [Float]) -> ResamplerItem? {
+        guard case let .bends(bends, tone, interval) = pitch else { return nil }
+        return ResamplerItem(samples: source.samples, peak: source.peak, offset: segment.offset, consonant: segment.consonant,
+                             cutoff: segment.cutoff, length: segment.stretchedLength, tone: tone, bends: bends, bendInterval: interval,
+                             velocity: segment.velocity, volume: segment.volume, normalize: segment.normalize, gender: segment.gender,
+                             tension: flags.tension, breathiness: flags.breathiness, voicing: flags.voicing,
+                             makeF0: f0, makeHarmonic: harmonic)
+    }
+
+    /// With the built-in resampler. Nothing when the item is not for it.
+    func resample(_ segment: Phrase.Segment, source: SourceSample, cache: AnalysisCache) throws -> [Float]? {
+        guard case let .frequencies(pitch) = pitch else { return nil }
         let frames = -Self.padding..<(pitch.count - Self.padding)
         var features = try AnalyzedSegment.stretch(segment, frames: frames, source: source, cache: cache, classic: true).0
         for i in features.f0.indices where features.f0[i] > Worldline.f0Floor {
@@ -142,15 +187,15 @@ struct ClassicItem: Hashable, Sendable {
         let output = audio[first..<end]
 
         // Classic normalizes after synthesis. Use the file peak for mostly unvoiced samples.
-        let weight = 1 / (1 + exp(5 - 10 * voiced))
-        let peak = Double(output.lazy.map(abs).max() ?? 0) * weight + Double(source.peak) * (1 - weight)
-        let gain = peak == 0 ? 1 : pow(0.5 / peak, Double(segment.normalize) * 0.01)
+        let gain = ResamplerItem.levelingGain(peak: Double(output.lazy.map(abs).max() ?? 0), filePeak: Double(source.peak),
+                                              voicedRatio: voiced, amount: segment.normalize)
         let volume = Double(segment.volume) * 0.01
-        return output.map { sample in
-            // The two tools exchange signed 16-bit PCM in OpenUtau.
-            let value = Float(Double(sample) * gain * volume)
-            return value.isFinite ? (value.clamped(to: -1...1) * 32767).rounded(.towardZero) / 32768 : 0
-        }
+        return output.map { Float(Double($0) * gain * volume) }
+    }
+
+    /// The two tools exchange signed 16-bit PCM in OpenUtau.
+    static func quantized(_ samples: [Float]) -> [Float] {
+        samples.map { $0.isFinite ? ($0.clamped(to: -1...1) * 32767).rounded(.towardZero) / 32768 : 0 }
     }
 
     /// Measure phase before applying the envelope.

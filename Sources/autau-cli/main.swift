@@ -1,4 +1,5 @@
 import AutauCore
+import AutauHifi
 import AutauOnnx
 import AutauTestKit
 import Foundation
@@ -14,21 +15,40 @@ if let index = arguments.firstIndex(of: "--aliases") {
     arguments.remove(at: index)
     phonemizer = LyricPhonemizer()
 }
-var separator: HarmonicSeparator?
-if let index = arguments.firstIndex(of: "--r11"), index + 1 < arguments.count {
-    let folder = URL(fileURLWithPath: arguments[index + 1])
-    arguments.removeSubrange(index...index + 1)
+/// The folder that comes after an option.
+@MainActor func folder(after option: String) -> URL? {
+    guard let index = arguments.firstIndex(of: option), index + 1 < arguments.count else { return nil }
+    defer { arguments.removeSubrange(index...index + 1) }
+    return URL(fileURLWithPath: arguments[index + 1])
+}
+func runtime(in folder: URL) -> URL {
     #if canImport(Darwin)
-    let library = "libonnxruntime.dylib"
+    folder.appendingPathComponent("libonnxruntime.dylib")
     #else
-    let library = "libonnxruntime.so"
+    folder.appendingPathComponent("libonnxruntime.so")
     #endif
-    do {
-        separator = HarmonicSeparator(network: try OnnxNetwork(library: folder.appendingPathComponent(library),
-                                                               model: folder.appendingPathComponent("model.onnx")))
-    } catch {
-        fail("\(error)")
+}
+func separator(in folder: URL) throws -> HarmonicSeparator {
+    HarmonicSeparator(network: try OnnxNetwork(library: runtime(in: folder), model: folder.appendingPathComponent("model.onnx")))
+}
+var engine = Renderer.Engine.worldlineR
+do {
+    var wavtool: Renderer.Wavtool?
+    for (option, value) in [("--simple", Renderer.Wavtool.simple), ("--convergence", .convergence)] {
+        guard let index = arguments.firstIndex(of: option) else { continue }
+        arguments.remove(at: index)
+        wavtool = value
     }
+    if let folder = folder(after: "--hifisampler") {
+        let vocoder = try OnnxVocoder(library: runtime(in: folder), model: folder.appendingPathComponent("vocoder.onnx"))
+        engine = .classic(resampler: Hifisampler(vocoder: vocoder, separator: try separator(in: folder)), wavtool: wavtool ?? .simple)
+    } else if let wavtool {
+        engine = .classic(wavtool: wavtool)
+    } else if let folder = folder(after: "--r11") {
+        engine = .worldlineR11(try separator(in: folder))
+    }
+} catch {
+    fail("\(error)")
 }
 switch (arguments.first, arguments.count) {
 case ("render", 4):
@@ -39,7 +59,7 @@ case ("render", 4):
         let voicebank = try Voicebank(directory: paths[0])
         let song = try SongFile.load(contentsOf: paths[1])
         let score = song.parts[0]
-        let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer, separator: separator).render(score)
+        let (audio, problems) = try Renderer(voicebank: voicebank, phonemizer: phonemizer, engine: engine).render(score)
         let (file, reduction) = WaveFile(samples: audio).withoutClipping()
         try file.data().write(to: paths[2])
         if reduction > 0 { print("turned down by \(String(format: "%.1f", reduction)) dB to avoid clipping") }
@@ -72,9 +92,13 @@ case ("make-test-data", 2):
     }
 default:
     fail("""
-        usage: autau-cli render [--aliases] [--r11 <folder>] <voicebank folder> <file.ust|file.mid> <output.wav>
+        usage: autau-cli render [--aliases] [<engine>] <voicebank folder> <file.ust|file.mid> <output.wav>
                    --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
-                   --r11: use WORLDLINE-R1.1, with what tools/fetch-hnsep.sh put into the folder
+                   The engine is WORLDLINE-R, or one of these:
+                   --r11 <folder>: WORLDLINE-R1.1, with what tools/fetch-hnsep.sh put into the folder
+                   --simple, --convergence: Classic with this wavtool
+                   --hifisampler <folder>: Classic with this resampler, with what tools/fetch-hifisampler.sh put into
+                   the folder; its wavtool is simple if not given
                autau-cli make-test-data <folder>
                    write synthetic voicebanks and songs
         """, code: 2)

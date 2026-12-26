@@ -112,7 +112,7 @@ func parseNumber(_ text: some StringProtocol) -> Double? {
 
 extension Int {
     /// Truncates, saturating instead of trapping.
-    init(clamping value: Double) {
+    package init(clamping value: Double) {
         if value.isNaN {
             self = 0
         } else {

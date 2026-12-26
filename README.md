@@ -48,6 +48,13 @@ swift run -c release autau-cli make-test-data /tmp/autau-test
 swift run -c release autau-cli render /tmp/autau-test/voicebank /tmp/autau-test/plain.ust /tmp/plain.wav
 ```
 
+Classic の Hifisampler でも歌わせられます。使うモデルは非営利限定（CC BY-NC-SA 4.0）なので、リポジトリには入れていません。
+
+```
+tools/fetch-hifisampler.sh /tmp/hifisampler
+swift run -c release autau-cli render --hifisampler /tmp/hifisampler <音源フォルダ> <曲.ust> <出力.wav>
+```
+
 ## テスト
 
 ```

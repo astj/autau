@@ -1,5 +1,5 @@
-// Runs a network with one input and one output of the same size, with ONNX Runtime. The runtime itself is not linked:
-// whoever uses this says where it is.
+// Runs networks on arrays of floats with ONNX Runtime. The runtime itself is not linked: whoever uses this says where it
+// is.
 #ifndef AUTAU_ONNX_NETWORK_H
 #define AUTAU_ONNX_NETWORK_H
 
@@ -23,8 +23,17 @@ aon_get_api_base aon_load_runtime(const char *library_path, char *message, size_
 aon_network *aon_create(aon_get_api_base get_api_base, const char *model_path, int threads, char *message, size_t message_size);
 void aon_destroy(aon_network *network);
 
-/// Both arrays have the size that `shape` has. False when it fails.
-bool aon_run(aon_network *network, const float *input, const int64_t *shape, size_t dimensions, float *output,
+/// An input or output of a network. `values` has the size that `shape` has.
+typedef struct {
+    const char *name;
+    float *values;
+    const int64_t *shape;
+    size_t dimensions;
+} aon_tensor;
+
+/// Fills the values of the output, whose shape has to be what the network returns, and only reads those of the inputs.
+/// False when it fails.
+bool aon_run(aon_network *network, const aon_tensor *inputs, size_t input_count, const aon_tensor *output,
              char *message, size_t message_size);
 
 #ifdef __cplusplus

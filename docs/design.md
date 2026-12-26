@@ -69,7 +69,8 @@ Logic Pro
           ├ Engine      フレーズ合成 → worldline-kit (C/C++)
           └ Playback    差分合成とキャッシュ、カーネルへの受け渡し
   autau-cli                   譜面 + 音源 → wav（開発・回帰テスト用）
-  AutauOnnx                   R1.1 の分離モデルを ONNX Runtime で動かす。今は CLI とテストだけが使う
+  AutauOnnx                   R1.1 の分離モデルと Hifisampler のボコーダーを ONNX Runtime で動かす。今は CLI とテストだけが使う
+  AutauHifi                   Classic の resampler「Hifisampler」（11 章）。今は CLI とテストだけが使う
 ```
 
 オーディオスレッドの決まり:
@@ -94,7 +95,7 @@ Logic Pro
 
 ### Classic の呼び出し方
 
-`Renderer(voicebank: bank, phonemizer: phonemizer, engine: .classic)` で OpenUtau の内蔵 `worldline` と `simple` を使う。位相補正を使う場合は `engine: .classic(wavtool: .convergence)` を指定する。`.classic` は `.classic(wavtool: .simple)` と同じ。従来の初期化は WORLDLINE-R（`.worldlineR`）。方式を変えるときは新しい Renderer を `RenderSession.setRenderer` に渡す。直接フレーズを扱う場合は、その Renderer の `phrases(of:)` で作り直す。譜面と保存形式は共通。画面での選択や選択の保存はアプリ側で行う。
+`Renderer(voicebank: bank, phonemizer: phonemizer, engine: .classic)` で OpenUtau の内蔵 `worldline` と `simple` を使う。resampler を替えるときは `engine: .classic(resampler: hifisampler)` のように渡す（11 章）。wavtool とは独立に選べる。位相補正を使う場合は `engine: .classic(wavtool: .convergence)` を指定する。`.classic` は `.classic(wavtool: .simple)` と同じ。従来の初期化は WORLDLINE-R（`.worldlineR`）。方式を変えるときは新しい Renderer を `RenderSession.setRenderer` に渡す。直接フレーズを扱う場合は、その Renderer の `phrases(of:)` で作り直す。譜面と保存形式は共通。画面での選択や選択の保存はアプリ側で行う。
 
 - 音源の読み込み、音素化、タイミング、譜面のピッチ曲線、WORLD の分析と伸縮は共通。Classic では音素ごとに 5 tick 間隔のピッチを補間し、合成した波形に音量と P の補正をかける。
 - OpenUtau の `Worldline.Resample` に合わせて g と Mt（`.tension`、−100〜100、既定 0）、Mb（`.breathiness`、−100〜100、既定 0）、Mv（`.voicing`、0〜100、既定 100）を使う。UST の曲全体と音符ごとの `Flags` に対応し、音符の指定を優先する。B（`.breath`）とモジュレーションはこの resampler では使わない。
@@ -474,3 +475,68 @@ ONNX、59 MB、約 1470 万パラメータ。MIT（tsurumeso の表示）。学�
 - Logic の中で、バンドルに入れた ONNX Runtime を読み込めるか
 
 **進める順番**: `AutauCore` に R1.1 を足し、本家と比べる（済み） → 本物の音源で R と聴き比べる → iPad アプリに ONNX Runtime とモデルを入れ、キャッシュと切り替えを付ける → Mac のプラグイン。
+
+## 11. Hifisampler
+
+Classic の resampler の 1 つ。素材を音の高さと長さに合わせて、ニューラルボコーダー（pc-nsf-hifigan）で歌い直す。`autau-cli` から使える。アプリとプラグインにはまだつないでいない。特に書かない限り確認済み（Linux、4 コア）。
+
+**流れ**: 素材に息・有声・張り（`Mb`・`Mv`・`Mt`）をかける → メルスペクトログラムにする（`g` は窓の長さで変える）→ 子音は速さの設定どおり、母音は必要な長さに伸ばす → 2 倍以上に伸ばした部分に少し雑音を足す → ボコーダーに音の高さと一緒に渡す → 音量と `P` の補正をかけ、wavtool に渡す。`Mb`・`Mv`・`Mt` を変えた音だけ、R1.1 と同じ分離モデルが要る。
+
+### ライセンスの分け方
+
+リポジトリは MIT のまま保つ。モデルは非営利限定なので、組み込むかどうかをアプリごとに選べるようにした。
+
+| もの | ライセンス | 置き場所 |
+|---|---|---|
+| 移植したコード | Apache 2.0 | `Sources/AutauHifi`（`LICENSE` も同じ場所）。`AutauCore` は依存しない |
+| ボコーダーのモデル | CC BY-NC-SA 4.0 | リポジトリに入れない。`tools/fetch-hifisampler.sh` で取得する |
+| ONNX Runtime、分離モデル | MIT | リポジトリに入れない（10 章） |
+
+- **モデルを組み込んだアプリは、営利目的で配れない。** 配るときは `NOTICE-vocoder.txt` を添え、モデルのライセンスも示す。
+- MIT のアプリにしたいときは `AutauHifi` をリンクせず、モデルも入れない。`AutauCore` と Classic の worldline はそのまま使える。
+
+### 実装
+
+- **resampler は差し替えられる部品。** `AutauCore` の `Resampler` は、音素 1 つ分の材料（`ResamplerItem`）を受け取り、44.1 kHz の波形を返すだけ。f0 と分離結果は、resampler が求めたときにだけ計算し、`Renderer` が使い回す。
+- **ボコーダーも差し替えられる部品。** `VocoderNetwork` は、メルと f0 を渡すと波形が返る。ONNX Runtime で動かすのは `AutauOnnx` の `OnnxVocoder`。同時に動かすのは 1 つだけ。
+- 結果のキャッシュ、16 bit 化、wavtool は worldline と共通。
+- 素材は音が使う範囲だけ分析する。
+- 音の長さより 1 分以上長い合成を求める指定（壊れた `oto.ini`）は、合成せずにエラーにする。`Renderer` で確かめるので worldline にも効く。
+
+### 本家との比較
+
+`tools/reference/run.sh` に `tools/fetch-hifisampler.sh` のフォルダを渡すと、本家の Hifisampler でも合成する（`refhifi`）。`AUTAU_HIFISAMPLER` にも同じフォルダを指定すると、`AutauHifiTests` の `ReferenceTests` が全曲の音素を比べる。雑音は毎回変わるので、両方とも足さずに比べる。普段のテストは、ネットワークの代わりに正弦波などを返す代役を使う。
+
+29 曲の 661 音素（音ごとに `g`・`Mt`・`Mb`・`Mv` を変えたもの）の結果: 長さはすべて一致し、各サンプルの差は 16/32768 未満。`Mt` をかけた音は、下の 2 番目の違いを本家側にも入れて比べた。入れずに比べると、そのうち 37 音素に違いが出る。分けて合成する長い音も 1 つ入っている。
+
+**意図した違い**:
+
+- `g`・`Mt`・`Mb`・`Mv` は、音符ごとの値を音の間ずっと一定の曲線とみなして使う。autau の譜面に、これらの曲線がないため。
+- 張りの計算で倍音の強さを求めるとき、山の位置の補正を前後 1 ビンまでにする。
+- 雑音の種を固定し、同じ音はいつも同じ波形にする。
+- 256 フレーム（約 3 秒）より長い音は、分けてボコーダーに渡す。メモリが長さで決まるため。前後に 16 フレームずつ余分に渡し、つなぎ目で音の位相が合うように、余分な部分の高さをわずかに変える。5 秒の音を一度に渡した場合との差は、元の音の −46 dB 以下（ビブラートがあると −71 dB 以下）。
+
+**入れていないもの**: フラグ `A` と `e`（ループ）、growl。autau の譜面に項目がない。
+
+### 速さとメモリ
+
+Linux、4 スレッドでの値。Mac と iPad では測っていない。
+
+- ボコーダーは 57 MB。1.2 秒の音に 0.23 秒、10 秒の音に 1.9 秒かかる。
+- 作業用のメモリは、1.2 秒の音で約 70 MB、10 秒の音を分けずに渡すと約 610 MB。
+- `Mb`・`Mv`・`Mt` を変えると、素材ごとに初回だけ分離の計算が加わる（10 章）。
+
+試し方:
+
+```
+tools/fetch-hifisampler.sh <フォルダ>
+swift run -c release autau-cli render --hifisampler <フォルダ> <音源フォルダ> <file.ust> <output.wav>
+```
+
+`--convergence` を付けると、位相補正ありの wavtool でつなぐ。
+
+### 残っていること
+
+- 本物の音源で聴く（要実機確認）
+- Mac と iPad でのビルドと動作（要実機確認）。`AutauHifi` は Swift だけで書いてあり、機種ごとの分岐はない
+- アプリへの組み込み。Classic と Hifisampler を選ぶ画面、モデルの入れ方、分離結果のディスク保存（10 章）

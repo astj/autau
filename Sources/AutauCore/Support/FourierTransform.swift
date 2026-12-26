@@ -1,24 +1,24 @@
 import Foundation
 
 /// The discrete Fourier transform of a power of two of values, in place.
-struct FourierTransform {
-    let count: Int
+package struct FourierTransform {
+    package let count: Int
     private let cosines: [Double]
     private let sines: [Double]
 
-    init(count: Int) {
+    package init(count: Int) {
         precondition(count > 1 && count & (count - 1) == 0)
         self.count = count
         cosines = (0..<count / 2).map { cos(2 * .pi * Double($0) / Double(count)) }
         sines = (0..<count / 2).map { sin(2 * .pi * Double($0) / Double(count)) }
     }
 
-    func forward(_ real: inout [Double], _ imaginary: inout [Double]) {
+    package func forward(_ real: inout [Double], _ imaginary: inout [Double]) {
         transform(&real, &imaginary)
     }
 
     /// Undoes `forward`, scale included.
-    func inverse(_ real: inout [Double], _ imaginary: inout [Double]) {
+    package func inverse(_ real: inout [Double], _ imaginary: inout [Double]) {
         // Swapping the parts before and after turns the direction around.
         transform(&imaginary, &real)
         for i in 0..<count {

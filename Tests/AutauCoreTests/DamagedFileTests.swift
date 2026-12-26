@@ -94,6 +94,24 @@ struct DamagedFileTests {
         #expect(try problems(oto: "a.wav=a,10,50,0,1e9,20\na.wav=b,20,60,0,1e9,-1e9\n").isEmpty)
     }
 
+    /// The entries that WORLDLINE makes something of, even though they ask for ages.
+    @Test func agesOfConsonants() throws {
+        for engine in [Renderer.Engine.classic, .classic(resampler: SilentResampler())] {
+            for entry in ["10,1201234567,0,50,20", "10,1e300,0,1e300,1e300", "1e300,50,0,-1e300,0"] {
+                do {
+                    _ = try problems(oto: "a.wav=a,\(entry)\na.wav=b,20,60,0,30,10\n", engine: engine)
+                } catch is RenderError {}
+            }
+        }
+    }
+
+    private struct SilentResampler: Resampler {
+        func resample(_ item: ResamplerItem) -> [Float] {
+            #expect(item.bends.count < 1 << 22)
+            return .init(repeating: 0, count: Int(item.length * 44.1))
+        }
+    }
+
     @Test func absurdSongs() throws {
         #expect(try problems(ust: "[#SETTING]\nTempo=1e-16\n[#0000]\nLength=480\nLyric=a").isEmpty)
         #expect(try problems(ust: "[#0000]\nLength=2000000000\nLyric=a") == [RenderProblem(noteIndex: 0, kind: .tooLong)])
@@ -116,7 +134,7 @@ struct DamagedFileTests {
             let which = Int.random(in: 0..<4, using: &random)
             _ = try? problems(oto: which == 0 ? damage(Self.oto, &random) : Self.oto, ust: which == 1 ? damage(Self.ust, &random) : Self.ust,
                               wav: which == 2 ? damage(Self.wav, header: 44, &random) : Self.wav,
-                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: [.worldlineR, Self.r11, .classic(wavtool: .convergence)][i % 3])
+                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: [.worldlineR, Self.r11, .classic(wavtool: .convergence), .classic(resampler: SilentResampler())][i % 4])
         }
     }
 
