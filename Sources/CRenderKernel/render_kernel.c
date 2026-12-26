@@ -1,5 +1,7 @@
 #include "render_kernel.h"
 
+#include "tones.h"
+
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -29,6 +31,8 @@ struct ark_kernel {
   _Atomic(double) seconds;
   atomic_bool is_playing;
   atomic_bool is_tempo_wrong;
+  /// The guide tone: its frequency, and how many notes there have been, as one word so that they agree.
+  _Atomic(uint64_t) guide;
 
   // The audio thread's own.
   ark_snapshot *current;
@@ -38,12 +42,17 @@ struct ark_kernel {
   voice fading;
   int32_t fade_length;
   int32_t fade_done;
+  ark_guide_tone tone;
+  /// The last `guide` that was acted on.
+  uint64_t guide_heard;
 };
 
 static const double kTicksPerBeat = 480;
 static const double kFadeSeconds = 0.005;
 /// Hosts round their positions; less than this is not a jump.
 static const double kJumpSeconds = 0.002;
+/// For the guide tone while no song says.
+static const double kDefaultSampleRate = 44100;
 
 ark_snapshot *ark_snapshot_create(const ark_clip *clips, int32_t clip_count, const ark_tempo *tempos, int32_t tempo_count,
                                   double sample_rate, double start_beat, void *context) {
@@ -117,6 +126,48 @@ ark_status ark_get_status(const ark_kernel *kernel) {
   status.is_tempo_wrong = atomic_load_explicit(&kernel->is_tempo_wrong, memory_order_relaxed);
   status.seconds = atomic_load_explicit(&kernel->seconds, memory_order_relaxed);
   return status;
+}
+
+static float guide_frequency(uint64_t guide) {
+  const uint32_t bits = (uint32_t)guide;
+  float frequency;
+  memcpy(&frequency, &bits, sizeof frequency);
+  return frequency;
+}
+
+void ark_set_guide(ark_kernel *kernel, double frequency) {
+  const float next = frequency > 0 && frequency < 1e5 ? (float)frequency : 0;
+  uint32_t bits;
+  memcpy(&bits, &next, sizeof bits);
+  uint64_t old = atomic_load_explicit(&kernel->guide, memory_order_relaxed);
+  uint64_t guide;
+  do {
+    if (guide_frequency(old) == next) return;
+    // Counted, for the audio thread to hear a note that ended and began again between two blocks.
+    const uint32_t count = (uint32_t)(old >> 32) + (next > 0);
+    guide = (uint64_t)count << 32 | bits;
+  } while (!atomic_compare_exchange_weak_explicit(&kernel->guide, &old, guide, memory_order_relaxed, memory_order_relaxed));
+}
+
+static void add_guide(ark_kernel *kernel, bool is_offline, float *output, int32_t frames) {
+  const uint64_t guide = atomic_load_explicit(&kernel->guide, memory_order_relaxed);
+  if (is_offline) {
+    // A bounce has only the song, and the note does not come back after it.
+    ark_guide_tone_reset(&kernel->tone);
+    kernel->guide_heard = guide;
+    return;
+  }
+  if (guide != kernel->guide_heard) {
+    const float frequency = guide_frequency(guide);
+    if (frequency > 0) {
+      ark_guide_tone_start(&kernel->tone, frequency);
+    } else {
+      ark_guide_tone_stop(&kernel->tone);
+    }
+    kernel->guide_heard = guide;
+  }
+  const double sample_rate = kernel->current ? kernel->current->sample_rate : kDefaultSampleRate;
+  ark_guide_tone_add(&kernel->tone, sample_rate, output, frames);
 }
 
 static const ark_tempo *tempo_at(const ark_snapshot *snapshot, double tick) {
@@ -235,6 +286,7 @@ void ark_process(ark_kernel *kernel, const ark_transport *transport, float *outp
     if (kernel->was_playing) kernel->position += count;
     done += count;
   }
+  add_guide(kernel, transport->is_offline, output, frames);
   if (kernel->was_playing) {
     atomic_store_explicit(&kernel->seconds, (double)kernel->position / kernel->current->sample_rate, memory_order_relaxed);
   }

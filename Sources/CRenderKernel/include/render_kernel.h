@@ -67,6 +67,9 @@ ark_snapshot *ark_publish(ark_kernel *kernel, ark_snapshot *snapshot);
 /// A snapshot the audio thread is done with, for destroying, or NULL. Call until it returns NULL.
 ark_snapshot *ark_collect(ark_kernel *kernel);
 ark_status ark_get_status(const ark_kernel *kernel);
+/// Sounds a tone at `frequency` hertz after the song, playing or not, until it is 0 again; never offline. Another
+/// frequency is another note. May be called from several threads.
+void ark_set_guide(ark_kernel *kernel, double frequency);
 
 // The audio thread.
 

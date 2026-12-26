@@ -31,6 +31,9 @@ public final class RenderKernel: @unchecked Sendable {
 
     public var status: ark_status { ark_get_status(pointer) }
 
+    /// Sounds a tone at `frequency` hertz over the song until called with 0, for hearing a note while editing it.
+    public func setGuide(frequency: Double) { ark_set_guide(pointer, frequency) }
+
     /// For the audio thread, and for tests. Audio units call `ark_process` themselves.
     public func process(_ transport: ark_transport, into output: UnsafeMutableBufferPointer<Float>) {
         withUnsafePointer(to: transport) { ark_process(pointer, $0, output.baseAddress!, Int32(output.count)) }
