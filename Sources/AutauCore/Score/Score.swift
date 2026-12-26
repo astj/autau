@@ -100,6 +100,9 @@ public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, C
     /// such as "か2". The pitch that is sung stays.
     case toneShift, alternate
 
+    /// Above 0, the recording goes into the song as it is, without the pitch and the length of the note. For breaths and the like.
+    case direct
+
     public var range: ClosedRange<Float> {
         switch self {
         case .velocity, .volume, .attack: 0...200
@@ -107,6 +110,7 @@ public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, C
         case .decay, .modulation, .breath, .lowpass, .normalize, .voicing: 0...100
         case .toneShift: -36...36
         case .alternate: 0...16
+        case .direct: 0...1
         }
     }
 
@@ -115,7 +119,7 @@ public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, C
         case .velocity, .volume, .attack, .voicing: 100
         case .normalize: 86
         case .breath: 50
-        case .decay, .modulation, .gender, .lowpass, .tension, .breathiness, .toneShift, .alternate: 0
+        case .decay, .modulation, .gender, .lowpass, .tension, .breathiness, .toneShift, .alternate, .direct: 0
         }
     }
 

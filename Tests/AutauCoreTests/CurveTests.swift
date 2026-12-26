@@ -68,6 +68,30 @@ struct CurveTests {
         #expect(ratios.min()! < 0.3 && ratios.max()! > 1.1)
     }
 
+    /// The recording goes in as it is, whatever the pitch of the note.
+    @Test(arguments: engines) func direct(_ engine: Renderer.Engine) throws {
+        func audio(_ tone: Int, _ expressions: [NoteExpression: Float]) throws -> [Float] {
+            var notes = Self.notes
+            notes[0].tone = tone
+            notes[0].expressions = expressions
+            return try render(Score(notes: notes), engine)
+        }
+        let sung = try audio(57, [:]), low = try audio(57, [.direct: 1]), high = try audio(59, [.direct: 1])
+        #expect(abs(low.count - sung.count) < 1000)
+        let range = 5000..<20_000
+        #expect(zip(low[range], high[range]).allSatisfy { abs($0 - $1) < 1e-4 } && level(low, 0.2..<0.4) > 0.01)
+        #expect(level(zip(low, sung).map { $0 - $1 }, 0.2..<0.4) > 0.01)
+        let sample = try SourceSample(contentsOf: #require(TestData.voicebank.oto(alias: "あ")).file)
+        let start = low[range].indices.first!
+        let part = Array(low[start..<start + 2000])
+        // It is somewhere in the file, at the level that it has there.
+        let best = (0..<sample.samples.count - 2000).lazy.map { at in
+            (0..<20).map { abs(sample.samples[at + $0 * 100] - part[$0 * 100]) }.max()!
+        }.min()!
+        #expect(best < 1e-3)
+        #expect(try level(audio(57, [.direct: 1, .volume: 50]), 0.2..<0.4) / level(low, 0.2..<0.4) < 0.51)
+    }
+
     @Test func movedPhrasesSoundTheSame() throws {
         let renderer = Renderer(voicebank: TestData.voicebank)
         let sounds = try [0, 1920, 19200].map { ticks in

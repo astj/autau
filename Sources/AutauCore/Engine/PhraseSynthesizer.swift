@@ -65,6 +65,15 @@ final class PhraseSynthesizer {
         try Self.check(result)
     }
 
+    /// Puts the recording of a segment there as it is.
+    static func addDirect(_ segment: Phrase.Segment, envelope: [PhonemePlace.EnvelopePoint], source: SourceSample, to samples: inout [Float]) throws {
+        let part = part(of: segment)
+        let points = envelope.map { PhraseEnvelopePoint(x: Double($0.x), y: Double($0.y)) }
+        let result = PhraseApplyDirect(&samples, Int32(clamping: samples.count), source.samples, Int32(clamping: source.samples.count),
+                                       part.offset, part.cutoff, part.position, points, Int32(points.count))
+        try check(result)
+    }
+
     static func apply(_ gains: PhraseGains, to samples: inout [Float]) throws {
         try check(PhraseApplyGains(&samples, Int32(clamping: samples.count), gains.values, gains.ends, Int32(clamping: gains.values.count)))
     }

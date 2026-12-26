@@ -104,6 +104,7 @@ struct Phoneme {
                 var settings = layout[sung[k]].note
                 if alias.index != 0 {
                     settings.expressions[.velocity] = nil
+                    settings.expressions[.direct] = nil
                 }
                 settings.expressions.merge(alias.expressions) { $1 }
                 let change = settings.phonemeChanges.first { $0.index == alias.index } ?? PhonemeChange(index: alias.index)

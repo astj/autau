@@ -104,12 +104,17 @@ public final class Renderer: Sendable {
         switch engine {
         case .worldlineR, .worldlineR11:
             let synthesizer = try PhraseSynthesizer(engine.worldline)
-            for segment in phrase.segments {
+            for var segment in phrase.segments {
+                if segment.direct != nil { segment.volume = 0 }
                 try withSource(segment) { try synthesizer.add(segment, source: $0, cache: analyses) }
             }
             try synthesizer.setPitch(phrase.f0)
             if let curves = phrase.curves { try synthesizer.setCurves(curves) }
             samples = try synthesizer.synthesize(seed: seed)
+            for segment in phrase.segments {
+                guard let envelope = segment.direct else { continue }
+                try withSource(segment) { try PhraseSynthesizer.addDirect(segment, envelope: envelope, source: $0, to: &samples) }
+            }
         case let .classic(resampler, wavtool):
             let mixer = WavtoolMixer(wavtool)
             for segment in phrase.segments {
@@ -117,7 +122,7 @@ public final class Renderer: Sendable {
                     throw Failure.incompatiblePhrase
                 }
                 let key = item.resampleKey(for: segment)
-                let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.stride }) {
+                let audio = try segment.direct != nil ? withSource(segment) { $0.part(of: segment) } : resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.stride }) {
                     try withSource(segment) { try resample(item, of: segment, source: $0, with: resampler) }
                 }
                 guard mixer.add(audio, item: item) else { throw Failure.incompatiblePhrase }

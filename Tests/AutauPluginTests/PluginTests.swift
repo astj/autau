@@ -338,7 +338,8 @@ struct PluginTests {
         document.score.defaultExpressions[.breath] = 20
         let state = String(decoding: try Instrument.savedState(of: document), as: UTF8.self)
         // The song's voice color came with version 3.
-        let old = state.replacingOccurrences(of: #""version":3"#, with: #""version":1"#).replacingOccurrences(of: #""voiceColor":"","#, with: "")
+        let old = state.replacingOccurrences(of: #""version":3"#, with: #""version":1"#)
+            .replacing(/"voiceColor":"",|,"voiceColor":""/, with: "")
         #expect(old.contains(#""version":1"#) && !old.contains("voiceColor"))
         #expect(try Instrument.document(fromSavedState: Data(old.utf8)) == document)
     }

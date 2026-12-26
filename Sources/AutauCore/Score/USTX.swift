@@ -81,7 +81,7 @@ enum USTX {
 
     private static let expressions: [String: NoteExpression] = [
         "vel": .velocity, "vol": .volume, "atk": .attack, "acc": .attack, "dec": .decay, "mod": .modulation,
-        "gen": .gender, "bre": .breath, "lpf": .lowpass, "norm": .normalize, "shft": .toneShift, "alt": .alternate,
+        "gen": .gender, "bre": .breath, "lpf": .lowpass, "norm": .normalize, "shft": .toneShift, "alt": .alternate, "dir": .direct,
     ]
 
     private static let curves: [String: CurveExpression] = [

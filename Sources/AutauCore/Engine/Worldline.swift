@@ -65,6 +65,14 @@ struct SourceSample {
     let averageF0: Double
     var peak: Float
 
+    /// What an oto entry leaves of the recording, for sounds that are used as they are.
+    func part(of segment: Phrase.Segment) -> [Float] {
+        func position(_ ms: Double) -> Int { Int((ms / 1000 * Double(Worldline.sampleRate)).clamped(to: -1e12...1e12)) }
+        let start = position(segment.offset).clamped(to: 0...samples.count), cutoff = position(segment.cutoff)
+        let end = segment.cutoff < 0 ? start - cutoff : samples.count - cutoff
+        return Array(samples[start..<end.clamped(to: start...samples.count)])
+    }
+
     var bytes: Int {
         (samples.count + (harmonics?.count ?? 0)) * MemoryLayout<Float>.size + f0.count * MemoryLayout<Double>.size
     }

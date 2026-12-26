@@ -26,7 +26,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
         // The synthesis engine of OpenUtau.
-        .package(url: "https://github.com/astj/worldline-kit", revision: "eabfc39e30514224b58ce6a40b9075aeddf5fdc0"),
+        .package(url: "https://github.com/astj/worldline-kit", revision: "ee61edaaf31a4eab39d1898579964756436402ee"),
         // The wavtools of OpenUtau's CLASSIC renderer, and Hifisampler.
         .package(url: "https://github.com/astj/ou-classic-kit", revision: "0b4115f841e561389927b940fe7b46467e2b9075"),
     ],

@@ -1,5 +1,5 @@
 {
-  "originHash" : "549b7eabae5fea1afbf7c3f299ac3ced22260ba586dd564d69b5754711eebacb",
+  "originHash" : "fe8678c1ecbdf6ff1a0ff06e1c34018beb8fcb28386073761d9b4815aac9d59a",
   "pins" : [
     {
       "identity" : "ou-classic-kit",
@@ -14,7 +14,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/astj/worldline-kit",
       "state" : {
-        "revision" : "eabfc39e30514224b58ce6a40b9075aeddf5fdc0"
+        "revision" : "ee61edaaf31a4eab39d1898579964756436402ee"
       }
     },
     {

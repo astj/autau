@@ -33,6 +33,8 @@ public struct Phrase: Hashable, Sendable {
         var breath: Int
         /// How much of the sample's own ups and downs of pitch to keep, in percent.
         var modulation: Int
+        /// The envelope, when the recording is to be put there as it is.
+        var direct: [PhonemePlace.EnvelopePoint]?
         var classic: ClassicItem?
     }
 
@@ -184,6 +186,10 @@ private extension Phrase.Segment {
         gender = Int(score.value(.gender, of: phoneme.settings))
         breath = Int(score.value(.breath, of: phoneme.settings))
         modulation = Int(score.value(.modulation, of: phoneme.settings))
+        if score.value(.direct, of: phoneme.settings) > 0 {
+            let start = phoneme.envelope[0].x
+            direct = phoneme.envelope.map { .init(x: $0.x - start, y: $0.y / 100) }
+        }
         alias = phoneme.alias
         file = oto.file
 
