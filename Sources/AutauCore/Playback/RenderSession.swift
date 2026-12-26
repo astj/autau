@@ -8,6 +8,8 @@ public final class RenderSession: @unchecked Sendable {
         public var phraseCount = 0
         /// Phrases that play, or that failed.
         public var finishedCount = 0
+        /// Where the others are, in milliseconds from the start of the song. Those that touch are one.
+        public var unfinished: [Range<Double>] = []
         public var problems: [RenderProblem] = []
         public var phonemes: [PhonemePlace] = []
         public var errors: [RenderError] = []
@@ -135,6 +137,14 @@ public final class RenderSession: @unchecked Sendable {
         if let plan {
             status.phraseCount = plan.items.count
             status.finishedCount = plan.items.count { clips[$0.key] != nil || errors[$0.key] != nil }
+            for item in plan.items where clips[item.key] == nil && errors[item.key] == nil {
+                let start = item.phrase.startMs, end = max(start, start + item.phrase.lengthMs)
+                if let last = status.unfinished.last, start <= last.upperBound {
+                    status.unfinished[status.unfinished.count - 1] = min(last.lowerBound, start)..<max(last.upperBound, end)
+                } else {
+                    status.unfinished.append(start..<end)
+                }
+            }
             status.problems = plan.problems
             status.phonemes = plan.phonemes
             status.errors = plan.items.compactMap { errors[$0.key] }

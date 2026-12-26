@@ -299,6 +299,7 @@ struct RenderSessionTests {
         #expect(!session.waitUntilFinished(timeout: 0))
         #expect(session.waitUntilFinished())
         #expect(session.status.isFinished)
+        #expect(session.status.unfinished.isEmpty)
     }
 
     @Test(arguments: [0, 40 << 20]) func littleMemoryOnlyTakesTime(bytes: Int) {

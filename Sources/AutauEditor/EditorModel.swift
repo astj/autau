@@ -36,6 +36,8 @@ public final class EditorModel: ObservableObject {
         var missingWavtool: String?
         var phraseCount = 0
         var finishedCount = 0
+        /// Where nothing sounds yet, in milliseconds.
+        var unfinished: [Range<Double>] = []
         /// By index of the note.
         var problems: [Int: RenderProblem.Kind] = [:]
         /// Where the sounds of the notes went, when the song was last looked at.
@@ -181,6 +183,7 @@ public final class EditorModel: ObservableObject {
         }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
+        status.unfinished = session.unfinished
         status.problems = Dictionary(session.problems.map { ($0.noteIndex, $0.kind) }) { first, _ in first }
         status.phonemes = session.phonemes
         let unprepared = session.errors.count { ($0.underlying as? HarmonicSeparator.Failure) == .notEnoughMemory }
@@ -207,6 +210,11 @@ public final class EditorModel: ObservableObject {
     }
 
     private var songEnd: Double { timeAxis.milliseconds(atTick: PianoRollLayout.end(of: document.score)) / 1000 }
+
+    /// Whether it is silent because rendering has not come this far.
+    var isAheadOfRendering: Bool {
+        status.isPlaying && status.unfinished.contains { $0.contains(playhead * 1000) }
+    }
 
     // MARK: Playing
 
@@ -536,11 +544,27 @@ public final class EditorModel: ObservableObject {
         return selected.isEmpty ? Array(document.score.notes.indices) : selected
     }
 
+    /// What typed text stands for: kana, where it is romaji and the voicebank does not have it under that name.
+    func lyrics(from text: String) -> String {
+        guard let kana = Romaji.kana(text) else { return text }
+        guard case .loaded(let voicebank) = instrument.voicebank else { return document.usesLyricsAsAliases ? text : kana }
+        func has(_ lyric: String) -> Bool { voicebank.oto(lyric: lyric, tone: 60) != nil }
+        // Only what is there can be sung as it is.
+        if document.usesLyricsAsAliases { return has(text) || !has(kana) ? text : kana }
+        // One in romaji has these.
+        return has(text) || ["ka", "- ka", "a ka"].contains(where: has) ? text : kana
+    }
+
+    /// The same for several words.
+    func syllables(from text: String) -> [String] {
+        Score.syllables(of: text.split(whereSeparator: \.isWhitespace).map { lyrics(from: String($0)) }.joined(separator: " "))
+    }
+
     /// One syllable for each note.
     func setLyrics(_ text: String) {
-        let notes = notesForLyrics
+        let notes = notesForLyrics, syllables = syllables(from: text)
         change { content in
-            for (index, syllable) in zip(notes, Score.syllables(of: text)) { content.score.notes[index].setLyric(syllable) }
+            for (index, syllable) in zip(notes, syllables) { content.score.notes[index].setLyric(syllable) }
         }
     }
 
@@ -571,7 +595,7 @@ public final class EditorModel: ObservableObject {
     private func commitLyric() -> Int? {
         guard let index = lyricIndex, document.score.notes.indices.contains(index) else { return nil }
         var content = content
-        guard let last = content.setLyric(lyric, ofNoteAt: index, isAlias: document.usesLyricsAsAliases) else { return index }
+        guard let last = content.setLyric(lyrics(from: lyric.trimmingCharacters(in: .whitespacesAndNewlines)), ofNoteAt: index, isAlias: document.usesLyricsAsAliases) else { return index }
         apply(content)
         return last
     }

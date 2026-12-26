@@ -39,6 +39,7 @@ tools/fetch-hifisampler.sh
 
 ```
 tools/run-ipad-app.sh <シミュレータの UDID>
+tools/run-ipad-app.sh --device <iPad の UDID>  # 実機。この Mac にあるプロファイルで署名する。AUv3 は含まない
 ```
 
 音源は、zip ファイルか、`oto.ini` のあるフォルダのまま取り込めます。初めて開いたときは、機械で作ったテスト用の音源が入ります。

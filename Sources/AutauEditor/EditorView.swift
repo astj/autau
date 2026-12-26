@@ -290,6 +290,8 @@ public struct EditorView: View {
         .allowsHitTesting(false)
     }
 
+    private var isSlow: Bool { model.status.renderer == .classic && model.status.resampler == .hifisampler }
+
     private var statusBar: some View {
         HStack(spacing: 14) {
             if model.player == nil {
@@ -304,7 +306,7 @@ public struct EditorView: View {
                 Text("音源を選ぶと鳴らせます")
             } else if model.status.finishedCount < model.status.phraseCount {
                 ProgressView(value: Double(model.status.finishedCount), total: Double(model.status.phraseCount)).frame(width: 80)
-                Text("レンダリング中 \(model.status.finishedCount) / \(model.status.phraseCount) フレーズ").monospacedDigit()
+                Text("レンダリング中 \(model.status.finishedCount) / \(model.status.phraseCount) フレーズ" + (isSlow ? "（hifisampler の初回は時間がかかります）" : "")).monospacedDigit()
             } else if model.player == nil, !model.status.isPlaying, !model.status.isPositionMissing, model.status.phraseCount > 0 {
                 Text("DAW を再生すると歌います（鍵盤や MIDI では鳴りません）")
             }
@@ -409,7 +411,7 @@ private struct LyricsView: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
-        let notes = model.notesForLyrics, count = Score.syllables(of: text).count
+        let notes = model.notesForLyrics, syllables = model.syllables(from: text), count = syllables.count
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Button("キャンセル") { model.isEditingLyrics = false }
@@ -429,6 +431,9 @@ private struct LyricsView: View {
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(3...8)
                 .focused($isTyping)
+            if syllables != Score.syllables(of: text) {
+                Text("ローマ字をかなにします: " + syllables.prefix(200).joined(separator: " ")).font(.callout).lineLimit(2)
+            }
             Text(count > notes.count ? "\(count) 文字のうち、先の \(notes.count) 文字を入れます。" : "\(count) 文字。残りの \(notes.count - count) 音はそのままです。")
                 .font(.caption).foregroundColor(.secondary)
             Spacer(minLength: 0)

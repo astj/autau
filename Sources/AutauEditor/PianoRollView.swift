@@ -391,6 +391,7 @@ struct PianoRollView: View {
         var frames: [CGRect] = []
         if !model.status.problems.isEmpty { frames.append(CGRect(x: grid.width - 200, y: 4, width: 200, height: 40)) }
         if model.status.isTempoWrong { frames.append(CGRect(x: grid.width - 380, y: 4 + 38 * CGFloat(frames.count), width: 380, height: 40)) }
+        if model.isAheadOfRendering { frames.append(CGRect(x: grid.width - 380, y: 4 + 38 * CGFloat(frames.count), width: 380, height: 40)) }
         return frames
     }
 
@@ -416,6 +417,14 @@ struct PianoRollView: View {
             }
             if model.status.isTempoWrong {
                 Label("DAW と曲のテンポが違うため、位置がずれます。", systemImage: "metronome")
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Capsule().fill(.regularMaterial))
+                    .overlay(Capsule().stroke(Color.orange, lineWidth: 1))
+                    .allowsHitTesting(false)
+            }
+            if model.isAheadOfRendering {
+                Label("まだレンダリング中です。できたところから鳴ります。", systemImage: "hourglass")
                     .padding(.horizontal, 10)
                     .frame(height: 32)
                     .background(Capsule().fill(.regularMaterial))
@@ -450,6 +459,7 @@ struct PianoRollView: View {
                 .frame(width: max(frame.width, 96), height: 30)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.background).shadow(radius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2))
+                .overlay(alignment: .topLeading) { typedKana.offset(y: 34) }
                 .offset(x: Self.keyboardWidth + frame.minX - offset.x, y: Self.rulerHeight + frame.midY - 15 - offset.y)
                 .onAppear {
                     isTyping = true
@@ -470,6 +480,22 @@ struct PianoRollView: View {
                 .onChange(of: index) { reveal($0, grid: grid) }
                 .onChange(of: grid.height) { reveal(index, grid: CGSize(width: grid.width, height: $0)) }
                 .accessibilityLabel("歌詞")
+        }
+    }
+
+    /// What romaji becomes, where no input method shows it.
+    @ViewBuilder
+    private var typedKana: some View {
+        let kana = model.lyrics(from: model.lyric)
+        // An "n" may be the first letter of what an input method makes.
+        if kana != model.lyric, model.lyric != "n" {
+            Text(kana)
+                .font(.system(size: 14))
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.background).shadow(radius: 2))
+                .allowsHitTesting(false)
         }
     }
 
@@ -681,6 +707,12 @@ struct PianoRollView: View {
             let left = layout.x(ofTick: Double(loop.lowerBound)), right = layout.x(ofTick: Double(loop.upperBound))
             let isOn = chosenLoop != nil || model.isLooping
             ruler.fill(Path(CGRect(x: left, y: 0, width: right - left, height: area.minY - 1)), with: .color(isOn ? .accentColor.opacity(0.3) : .gray.opacity(0.3)))
+        }
+        // What does not sound yet.
+        for range in model.status.unfinished {
+            let left = layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: range.lowerBound)))
+            let right = layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: range.upperBound)))
+            ruler.fill(Path(CGRect(x: left, y: area.minY - 5, width: max(2, right - left), height: 4)), with: .color(.orange))
         }
         for line in lines {
             guard let number = line.barNumber else { continue }

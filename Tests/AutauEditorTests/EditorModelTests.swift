@@ -1,5 +1,6 @@
 #if canImport(SwiftUI)
 import AutauCore
+import AutauTestKit
 import Foundation
 import Testing
 @testable import AutauEditor
@@ -61,6 +62,33 @@ struct EditorModelTests {
         model.change { $0.selection = [] }
         model.setLyrics("さしすせそ")
         #expect(model.document.score.notes.map(\.lyric) == ["さ", "し", "す"])
+    }
+
+    @Test func lyricsInRomaji() throws {
+        let instrument = Instrument(), model = EditorModel(instrument: instrument)
+        model.openPart(Score(notes: notes))
+        model.beginLyric(at: 0)
+        model.lyric = "kakko"
+        model.submitLyric()
+        #expect(model.document.score.notes.map(\.lyric) == ["か", "っ", "こ"])
+        model.change { $0.selection = [] }
+        model.setLyrics("sa- a か")
+        #expect(model.document.score.notes.map(\.lyric) == ["さ", "+", "あ"])
+        #expect(model.lyrics(from: "a ka") == "a ka" && model.lyrics(from: "R") == "R")
+        instrument.setUsesLyricsAsAliases(true)
+        model.refresh()
+        #expect(model.lyrics(from: "ka") == "ka")
+        // With a voicebank, what it has decides.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("autau-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try SyntheticVoicebank.write(to: folder)
+        instrument.setVoicebank(path: folder.path)
+        let deadline = Date(timeIntervalSinceNow: 30)
+        while case .loading = instrument.voicebank, Date() < deadline { usleep(10_000) }
+        #expect(model.lyrics(from: "ka") == "か" && model.lyrics(from: "kaeru") == "kaeru")
+        instrument.setUsesLyricsAsAliases(false)
+        model.refresh()
+        #expect(model.lyrics(from: "kaeru") == "かえる")
     }
 
     @MainActor
