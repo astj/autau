@@ -24,7 +24,7 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 - `AutauEditor` は `Instrument` と編集画面。プラグインと iPad アプリ（`app/`）が同じ画面を開くので、どちらで動いているかで分けるのは `EditorPlayer` の有無だけにする。
 - iPad の AUv3 は `AutauUnit` と `CAudioUnitV3`、拡張とホスト役は `app/`。Mac の v2 と種別・保存する状態を揃える（design.md 6 章）。
 - Linux でビルドされないのは、`AutauEditor` の SwiftUI を使うファイル（`EditorModel`、`EditorView`、`EditorTools`、`PianoRollView`、`VoiceView`）、`Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行、`AutauUnit` と `CAudioUnitV3` の中身、`app/`。計算や判断はここに置かず、`PianoRollLayout` のように Linux でもテストできる側に置く。
-- 合成方法を足すときは design.md の「合成方法の選択」。ONNX Runtime を使うのは `AutauOnnx` だけにし、`AutauCore` とプラグインには入れない。
+- 合成方法を足すときは design.md の「合成方法の選択」。ONNX Runtime を使うのは `AutauOnnx` だけにし、`AutauCore` には入れない。拡張はメモリの上限が小さいので、増やす変更をしたら 10 章の「メモリ」のやり方で測る。
 - 合成エンジン（C/C++）は worldline-kit を直し、`Package.swift` の `revision` を上げる。手元で試すときは `swift package edit worldline-kit --path <フォルダ>`。
 - 音は OpenUtau（WORLDLINE-R）に合わせる。変えるときは意図した違いとして design.md に書く。
 - .NET の `Math.Round` は偶数丸めなので、移植では `.rounded(.toNearestOrEven)` を使う。

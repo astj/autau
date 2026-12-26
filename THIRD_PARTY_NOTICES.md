@@ -44,7 +44,7 @@ Fetched by Swift Package Manager; not in this repository. Its `THIRD_PARTY_NOTIC
 
 `Sources/COnnxRuntime/onnxruntime` has two headers of its C API. The library itself, and the network it runs for
 WORLDLINE-R1.1, are not in this repository; `tools/fetch-hnsep.sh` fetches them together with their license texts, and
-`tools/run-ipad-app.sh` puts all of that into the app.
+`tools/run-ipad-app.sh` and `tools/build-component.sh` put all of that into the app and the component.
 
 ```
 MIT License
