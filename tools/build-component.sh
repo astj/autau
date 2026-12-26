@@ -20,15 +20,15 @@ cp packaging/Info.plist "$component/Contents/"
 printf 'BNDL????' > "$component/Contents/PkgInfo"
 cp "$library" "$component/Contents/MacOS/autau"
 cp LICENSE THIRD_PARTY_NOTICES.md "$component/Contents/Resources/"
-cp .build/checkouts/worldline-kit/THIRD_PARTY_NOTICES.md "$component/Contents/Resources/THIRD_PARTY_NOTICES-worldline-kit.md"
-cp .build/checkouts/ou-classic-kit/THIRD_PARTY_NOTICES.md "$component/Contents/Resources/THIRD_PARTY_NOTICES-ou-classic-kit.md"
+cp .build/checkouts/ou-render-kit/THIRD_PARTY_NOTICES.md "$component/Contents/Resources/THIRD_PARTY_NOTICES-ou-render-kit.md"
+cp .build/checkouts/ou-render-kit/LICENSE "$component/Contents/Resources/LICENSE-ou-render-kit"
 if [ -f "$fetched/libonnxruntime.dylib" ] && [ -f "$fetched/model.onnx" ]; then
     mkdir "$component/Contents/Frameworks"
     cp "$fetched/libonnxruntime.dylib" "$component/Contents/Frameworks/"
     cp "$fetched/model.onnx" "$fetched"/LICENSE-* "$fetched/ThirdPartyNotices-onnxruntime.txt" "$component/Contents/Resources/"
     if [ -n "${AUTAU_HIFI:-}" ]; then
         cp "$fetched/vocoder.onnx" "$fetched/NOTICE-vocoder.txt" "$component/Contents/Resources/"
-        cp .build/checkouts/ou-classic-kit/Sources/COuHifisampler/LICENSE "$component/Contents/Resources/LICENSE-hifisampler"
+        cp .build/checkouts/ou-render-kit/Hifisampler/LICENSE "$component/Contents/Resources/LICENSE-hifisampler"
         echo "With Hifisampler: not for commercial use (CC BY-NC-SA 4.0)"
     fi
     codesign --force --sign "${CODESIGN_IDENTITY:--}" "$component/Contents/Frameworks/libonnxruntime.dylib"

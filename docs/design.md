@@ -11,7 +11,7 @@ UTAU 音源を Logic Pro 上で歌わせる Audio Unit を作る。参照実装�
 ## 1. 方針
 
 1. **譜面はプラグインの中に持つ。** Logic の MIDI をリアルタイムに歌わせる方式は採らない（理由は 2 章）。
-2. **合成エンジンは移植せず、C/C++ をそのまま使う。** OpenUtau の `cpp/worldline` と WORLD を SwiftPM のパッケージ [worldline-kit](https://github.com/astj/worldline-kit) にまとめ、依存として使う。
+2. **合成エンジンは移植せず、C/C++ をそのまま使う。** OpenUtau の `cpp/worldline` と WORLD を SwiftPM のパッケージ [ou-render-kit](https://github.com/astj/ou-render-kit) にまとめ、依存として使う。以前は worldline-kit と ou-classic-kit に分かれていて、それを 1 つにしたもの。計算のコードは同じで、切り替えの前後で出力は 1 バイトも違わない（テスト用の 29 曲を R と CLASSIC の 3 つの wavtool で、3 曲を R1.1 と Hifisampler で比較。確認済み、Mac）。
 3. **それ以外（音源の読み込み、音素化、タイミング、ピッチ、フレーズ合成）は Swift で書き直す。** OS 非依存のパッケージにし、Linux で開発とテストを完結させる。
 4. **AU の層は薄く保つ。** 本物のホストがないと試せないため、ここにロジックを置かない。
 5. **本家を正解データの生成元にする。** 同じ入力を OpenUtau に与え、中間結果と波形を比較する。
@@ -66,7 +66,7 @@ Logic Pro
           ├ Phonemizer  歌詞 → 音素（エイリアス）
           ├ Timing      先行発声・オーバーラップ・エンベロープ
           ├ Phrase      ピッチ曲線、フレーズ分割、キャッシュキー
-          ├ Engine      フレーズ合成 → worldline-kit (C/C++)、CLASSIC の wavtool → ou-classic-kit (C++)
+          ├ Engine      フレーズ合成、CLASSIC の wavtool → ou-render-kit (C/C++)
           └ Playback    差分合成とキャッシュ、カーネルへの受け渡し
   autau-cli                   譜面 + 音源 → wav（開発・回帰テスト用）
   AutauOnnx                   R1.1 の分離モデルと Hifisampler のボコーダーを ONNX Runtime で動かす。アプリ、プラグイン、CLI、テストが使う
@@ -87,13 +87,13 @@ Logic Pro
 | 音素のタイミング | `WorkGraph/DocValidationPipeline.cs` の `ValidatePhonemes` | 約 300 行。音の自然さを左右する |
 | ピッチ曲線 | `Render/RenderPhrase.cs` の `BuildNotePitches` | |
 | 合成への引数 | `Classic/ResamplerItem.cs` | |
-| フレーズ合成 | `Render/Worldline.cs` の `PhraseSynthV2` | 以前の C++ から C# に移っている。C++ に移し直して worldline-kit の `CPhrase` にある |
+| フレーズ合成 | `Render/Worldline.cs` の `PhraseSynthV2` | 以前の C++ から C# に移っている。C++ に移し直して ou-render-kit の `CPhrase` にある |
 | 分析・合成 | `cpp/worldline`, WORLD, libpyin | そのまま使う |
 | 音素化 | `OpenUtau.Plugin.Builtin/JapanesePresampPhonemizer.cs`, `Classic/Presamp.cs` | 連続音・CVVC の専用版は本家でも旧版扱いなので使わない |
 
-WORLDLINE の素材の切り出し、伸縮、クロスフェードと合成（R / R1.1 のフレーズと CLASSIC の音符）は worldline-kit の `CPhrase` にあり、Swift の `PhraseSynthesizer` がそれを呼ぶ。分析結果のキャッシュ、音源の読み込みと F0 は Swift に残る。差し替える前の Swift と 1 ビットも違わない（テスト用の 29 曲を R、R1.1（代わりの分離ネットワーク）、CLASSIC の `simple` と `convergence` で比較。確認済み、Linux。Mac と iPad は要実機確認）。
+WORLDLINE の素材の切り出し、伸縮、クロスフェードと合成（R / R1.1 のフレーズと CLASSIC の音符）は ou-render-kit の `CPhrase` にあり、Swift の `PhraseSynthesizer` がそれを呼ぶ。分析結果のキャッシュ、音源の読み込みと F0 は Swift に残る。差し替える前の Swift と 1 ビットも違わない（テスト用の 29 曲を R、R1.1（代わりの分離ネットワーク）、CLASSIC の `simple` と `convergence` で比較。確認済み、Linux。Mac と iPad は要実機確認）。
 
-CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は C++ のパッケージ [ou-classic-kit](https://github.com/astj/ou-classic-kit) に、分離モデルの前後の計算は worldline-kit の `CSeparation` にある。Swift はネットワークを動かし、メモリを見るところを受け持つ。差し替える前の Swift と同じ結果になる（確認済み、Linux）。Mac（arm64）では、本物の音源の 29 音の曲を R、R1.1、CLASSIC の全部の組み合わせで歌わせ、違いは 16 bit で 1 段階まで（確認済み）。その後 worldline-kit が、フレーズの最後のフレームにも `g` と `B` を効かせるようになった（OpenUtau と同じ）。そのため、これらを付けたフレーズは終わりの約 7 ms が変わる。Mac の部品、iPad のアプリと拡張も組み立てて動く（確認済み、拡張はシミュレータ）。
+CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は ou-render-kit の `COuWavtool` と `COuHifisampler` に、分離モデルの前後の計算は `CSeparation` にある。Swift はネットワークを動かし、メモリを見るところを受け持つ。差し替える前の Swift と同じ結果になる（確認済み、Linux）。Mac（arm64）では、本物の音源の 29 音の曲を R、R1.1、CLASSIC の全部の組み合わせで歌わせ、違いは 16 bit で 1 段階まで（確認済み）。その後 `CPhrase` が、フレーズの最後のフレームにも `g` と `B` を効かせるようになった（OpenUtau と同じ）。そのため、これらを付けたフレーズは終わりの約 7 ms が変わる。Mac の部品、iPad のアプリと拡張も組み立てて動く（確認済み、拡張はシミュレータ）。
 
 合成方式は **WORLDLINE-R（1.0）** から始めた。R1.1 と R2 は音質面の後継だが、ONNX モデルが必要になる（R1.1 は 10 章）。
 
@@ -129,7 +129,7 @@ CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は C+
 - OpenUtau の `Worldline.Resample` に合わせて g と Mt（`.tension`、−100〜100、既定 0）、Mb（`.breathiness`、−100〜100、既定 0）、Mv（`.voicing`、0〜100、既定 100）を使う。UST の曲全体と音符ごとの `Flags` に対応し、音符の指定を優先する。B（`.breath`）とモジュレーションはこの resampler では使わない。
 - Classic は音素の合成結果を Renderer ごとに保持する。波形とピッチ列の合計で 32 MiB を上限とし、最後に使った時点が古いものから捨てる。キーは原音ファイル、切り出しと伸縮の条件、音量と正規化、声質、合成フレームごとのピッチ。配置・エンベロープ・位相補正は波形を取り出してから適用する。編集中は同じ Renderer を使うと、フレーズ内で変更の影響を受けた音素だけ再合成する。
 - `SharpWavtool(false)` に合わせ、16 bit PCM への変換をメモリ上で行ってから、5 点のエンベロープを適用して重ねる。`convergence`（`SharpWavtool(true)`）では、エンベロープをかける前にフェード部分の基本周波数付近の位相を調べ、隣り合う音素が揃うように配置をずらす。周期を確認できない部分では補正を見送る。外部プロセスや中間ファイルは不要。
-- `coalesce`（`SharpWavtoolCoalesce`）では、重なり部分の周期性を調べ、エンベロープの時刻を固定したまま後続の波形の読み出し位置をずらす。両側が有声で、直前のフェードと重ならない 256 サンプル以上の立ち上がりでは、36 個のメル帯域のスペクトル包絡を対数領域で補間する。512 点 FFT と 128 サンプル間隔の Hann 窓で各波形の位相とエネルギーを保つ。FFT は ou-classic-kit の C++ の実装で、Linux と Apple で共通。クロスフェード中は波形の相関に応じて音量を補正し、フレーズの合成後に振幅 0.95 を超えるピークを滑らかに抑える。
+- `coalesce`（`SharpWavtoolCoalesce`）では、重なり部分の周期性を調べ、エンベロープの時刻を固定したまま後続の波形の読み出し位置をずらす。両側が有声で、直前のフェードと重ならない 256 サンプル以上の立ち上がりでは、36 個のメル帯域のスペクトル包絡を対数領域で補間する。512 点 FFT と 128 サンプル間隔の Hann 窓で各波形の位相とエネルギーを保つ。FFT は ou-render-kit の C++ の実装で、Linux と Apple で共通。クロスフェード中は波形の相関に応じて音量を補正し、フレーズの合成後に振幅 0.95 を超えるピークを滑らかに抑える。
 
 ## 4. これまでに確かめたこと（確認済み）
 
@@ -182,7 +182,7 @@ OpenUtau（`edd6c4a`）の歌唱に関わる実装を autau と突き合わせ�
 | growl（GRWC） | `Score[.growl]` | CLASSIC の hifisampler だけ。ほかでは鳴り方が変わらず、レーンの選択肢にも出ない |
 | direct（DIR） | `NoteExpression.direct` | 録音を、高さも長さも変えずに置く。R / R1.1 でも、CLASSIC と同じ時刻に合わせる |
 
-- **エンジンの計算は C++ で worldline-kit に置く**（`PhraseSetCurves`、`PhraseApplyGains`、`PhraseApplyDirect`）。ウェブ版でも使いたいものかどうかを基準にする。voice color や音素の指定は、どの録音をいつ鳴らすかを譜面から決めるだけなので Swift に置く。
+- **エンジンの計算は C++ で ou-render-kit に置く**（`PhraseSetCurves`、`PhraseApplyGains`、`PhraseApplyDirect`）。ウェブ版でも使いたいものかどうかを基準にする。voice color や音素の指定は、どの録音をいつ鳴らすかを譜面から決めるだけなので Swift に置く。
 - 曲線は `DrawnCurve` で、普段の値からの差を持つ。描いていないところは、必ず普段の値になる。
 - 保存形式の版は 3。1 と 2 で保存した曲も開ける。
 - まだないもの: 合成元を混ぜる XSY / CLRY、MOD+、音素ごとに違う表情。ほかの音声形式の音源と、rar / 7z の配布ファイルも読まない。
@@ -241,9 +241,9 @@ Linux、Swift 6.4.4、OpenUtau `edd6c4a`。AutauTestKit の人工音源で、固
 
 ## 5. 分かっている落とし穴
 
-- **`spline.h` は GPL v2+。** worldline の tension 計算（`model/effects.cpp`）1 か所だけで使われている。worldline-kit で自前の実装に置き換えた。エンジンを更新するときも、このファイルを持ち込まない。
-- **WORLD の雑音の書き込みは FFT の長さまで。** 約 22 Hz の音が続いて無声のフレームに接すると、パルスの間隔が FFT より長くなり、元のままではメモリの外に書く。worldline-kit の `GetNoiseSpectrum` で制限した（確認済み。ほかの音は変わらない）。
-- **WORLD の乱数の状態は `thread_local`。** フレーズを並列に合成し、毎回同じ音にするため、worldline-kit でそうしている。エンジンを更新するときも保つ。
+- **`spline.h` は GPL v2+。** worldline の tension 計算（`model/effects.cpp`）1 か所だけで使われている。ou-render-kit で自前の実装に置き換えた。エンジンを更新するときも、このファイルを持ち込まない。
+- **WORLD の雑音の書き込みは FFT の長さまで。** 約 22 Hz の音が続いて無声のフレームに接すると、パルスの間隔が FFT より長くなり、元のままではメモリの外に書く。ou-render-kit の `GetNoiseSpectrum` で制限した（確認済み。ほかの音は変わらない）。
+- **WORLD の乱数の状態は `thread_local`。** フレーズを並列に合成し、毎回同じ音にするため、ou-render-kit でそうしている。エンジンを更新するときも保つ。
 - **丸めの違い。** .NET の `Math.Round` は既定で偶数丸め、Swift の `rounded()` は四捨五入。`.toNearestOrEven` を使う。
 - **ファイル名の NFC/NFD。** oto.ini の表記と実ファイル名の正規化が食い違うことがある。本家も個別に対処している。
 - **「〜」の変換先。** Shift-JIS の波ダッシュは、環境により別の文字になりうる。macOS でも同じ結果になるか確認する。
@@ -489,12 +489,12 @@ iPad アプリ、AUv3 の拡張、Mac の v2 の部品、`autau-cli` で使え�
 
 **R との違い**: 音源のファイルを丸ごと、ニューラルネット（`hnsep_240512`）で倍音と雑音に分ける。周期成分は倍音側のスペクトルから WORLD で、雑音は途切れない別の雑音として合成する。フレームは 10 ms から約 5 ms（220 サンプル）になる。素材の切り出し、伸縮、つなぎ方、音素化は R と同じ。
 
-合成側の C++（`HnAnalysisF0In`、`WorldSynthesisContinuousNoise`）は worldline-kit にもとからあり、`cworldline.h` に宣言を足した。
+合成側の C++（`HnAnalysisF0In`、`WorldSynthesisContinuousNoise`）は ou-render-kit にもとからあり、`cworldline.h` に宣言を足した。
 
 ### 実装
 
-- **分離は差し替えられる部品。** `AutauCore` は ONNX Runtime を知らない。`SeparationNetwork`（スペクトルを渡すとマスクが返る）だけを決めてあり、前後の STFT と区切り方は worldline-kit の `CSeparation`（`Hnsep.cs` の移植）にあり、`HarmonicSeparator` がそれを呼ぶ。`Renderer` に `engine: .worldlineR11(HarmonicSeparator)` を渡せば R1.1、何も渡さなければ R。
-- **R と R1.1 は同じコードを通る。** `Worldline` は方式ごとの値（`.r`、`.r11`）になり、フレームの長さと、倍音側のスペクトルを持つかどうかを知っている。切り出し、伸縮、つなぎ、`g` / `B` / `Mod` は 1 か所（worldline-kit の `CPhrase`）だけにある。R の出力は、テスト用の 29 曲で変更前と 1 バイトも違わない。
+- **分離は差し替えられる部品。** `AutauCore` は ONNX Runtime を知らない。`SeparationNetwork`（スペクトルを渡すとマスクが返る）だけを決めてあり、前後の STFT と区切り方は ou-render-kit の `CSeparation`（`Hnsep.cs` の移植）にあり、`HarmonicSeparator` がそれを呼ぶ。`Renderer` に `engine: .worldlineR11(HarmonicSeparator)` を渡せば R1.1、何も渡さなければ R。
+- **R と R1.1 は同じコードを通る。** `Worldline` は方式ごとの値（`.r`、`.r11`）になり、フレームの長さと、倍音側のスペクトルを持つかどうかを知っている。切り出し、伸縮、つなぎ、`g` / `B` / `Mod` は 1 か所（ou-render-kit の `CPhrase`）だけにある。R の出力は、テスト用の 29 曲で変更前と 1 バイトも違わない。
 - **`AutauOnnx`** が ONNX Runtime を呼ぶ（`COnnxRuntime` は C の API の薄い包み）。CLI とテストでは共有ライブラリの場所を渡されて読み込み、静的にリンクする iPad アプリ（`app/Sources/COnnxLinked`）では `OrtGetApiBase` の戻り値を受け取る。C の関数ポインタのまま渡すと、Xcode 27.3 の Swift コンパイラが落ちる。Mac の部品は、バンドルの `Contents/Frameworks` に入れた共有ライブラリを、最初に分離が要るときに読み込む。
 - **雑音の種**は `Phrase.seed`。歌詞のエイリアス、位置、長さ、ピッチから作る固定のハッシュで、開き直しても、フレーズを動かしても同じ音になる。本家の `phrase.hash` とは値が違うので、雑音の波形も違う。比較のときだけ本家の種を渡す。
 - **同じものを同時に欲しがるスレッドは、最初の 1 つが作り終わるのを待つ**（`LimitedCache`）。前は両方が作っていたが、分離は重いので 1 回で済ませる。分離とボコーダー（11 章）は、合わせて同時に 1 つだけ動く。
@@ -632,7 +632,7 @@ Classic の resampler の 1 つ。素材を音の高さと長さに合わせて�
 
 | もの | ライセンス | 置き場所 |
 |---|---|---|
-| 移植したコード | Apache 2.0 | ou-classic-kit の `COuHifisampler`（`LICENSE` も同じ場所）。このリポジトリの `AutauHifi` はそれを呼ぶだけで、Apache のコードを持たないが、リンクする。`AutauCore` は依存しない |
+| 移植したコード | Apache 2.0 | ou-render-kit の `COuHifisampler`（ライセンスは `Hifisampler/LICENSE`）。このリポジトリの `AutauHifi` はそれを呼ぶだけで、Apache のコードを持たないが、リンクする。`AutauCore` は依存しない |
 | ボコーダーのモデル | CC BY-NC-SA 4.0 | リポジトリに入れない。`tools/fetch-hifisampler.sh` で取得する |
 | ONNX Runtime、分離モデル | MIT | リポジトリに入れない（10 章） |
 
@@ -648,7 +648,7 @@ Classic の resampler の 1 つ。素材を音の高さと長さに合わせて�
 
 ### 実装
 
-- **計算は ou-classic-kit の `COuHifisampler`。** `AutauHifi` は、分離とボコーダーを動かし、メモリが足りるかを見る。
+- **計算は ou-render-kit の `COuHifisampler`。** `AutauHifi` は、分離とボコーダーを動かし、メモリが足りるかを見る。
 - **resampler は差し替えられる部品。** `AutauCore` の `Resampler` は、音素 1 つ分の材料（`ResamplerItem`）を受け取り、44.1 kHz の波形を返すだけ。R1.1 の分離器と同じく、同じ物のときだけ等しいとみなす。f0 と分離結果は、resampler が求めたときにだけ計算し、`Renderer` が使い回す。
 - **カーブは高さと同じ刻み（5 tick）で渡し、音符ごとの値に足す。** カーブが掛からない音は、キャッシュを使い回す。確認済み（Mac、本物の音源とボコーダー）: 5 種類のどれも歌え、カーブのない曲の出力は変わらない。TENC・BREC・VOIC を描くと声の分離も動くので、16 秒の曲が 9 秒から 29 秒、メモリの最大が 260 MB から 640 MB になる（`Mt` などのフラグを使ったときと同じ）。
 - **ボコーダーも差し替えられる部品。** `VocoderNetwork` は、メルと f0 を渡すと波形が返る。ONNX Runtime で動かすのは `AutauOnnx` の `OnnxVocoder`。分離も含めて、同時に動かすのは 1 つだけ（10 章の「メモリ」）。

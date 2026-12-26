@@ -83,4 +83,4 @@ OpenUtau の計算結果（`Tests/AutauCoreTests/Reference`）と比較します
 
 ## ライセンス
 
-[MIT](LICENSE)。ただし Hifisampler を組み込むときにリンクする [ou-classic-kit](https://github.com/astj/ou-classic-kit) の `COuHifisampler` は Apache License 2.0 です。取り込んでいる他のソフトウェアの表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。音源は含みません。UTAU 音源を使うときは、それぞれの利用規約に従ってください。
+[MIT](LICENSE)。ただし Hifisampler を組み込むときにリンクする [ou-render-kit](https://github.com/astj/ou-render-kit) の `COuHifisampler` は Apache License 2.0 です。取り込んでいる他のソフトウェアの表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。音源は含みません。UTAU 音源を使うときは、それぞれの利用規約に従ってください。

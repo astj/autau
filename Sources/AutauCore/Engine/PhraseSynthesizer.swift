@@ -1,7 +1,7 @@
 import CPhrase
 import Foundation
 
-/// One phrase in worldline-kit, or one note of Classic: parts of samples are analyzed, stretched and cross-faded as
+/// One phrase in ou-render-kit, or one note of Classic: parts of samples are analyzed, stretched and cross-faded as
 /// WORLD features, and synthesized in one go.
 final class PhraseSynthesizer {
     enum Failure: Error { case emptyRange, cutoffExceedsDuration, failed }

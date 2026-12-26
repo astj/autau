@@ -62,15 +62,14 @@ if [ -n "$real" ]; then app=.build/device/autau.app; fi
 unit="$app/PlugIns/AutauUnitExtension.appex"
 bundle "$app" AutauApp Info.plist
 cp ../LICENSE ../THIRD_PARTY_NOTICES.md "$app/"
-for kit in worldline-kit ou-classic-kit; do
-    cp ".build/checkouts/$kit/THIRD_PARTY_NOTICES.md" "$app/THIRD_PARTY_NOTICES-$kit.md"
-done
+cp .build/checkouts/ou-render-kit/THIRD_PARTY_NOTICES.md "$app/THIRD_PARTY_NOTICES-ou-render-kit.md"
+cp .build/checkouts/ou-render-kit/LICENSE "$app/LICENSE-ou-render-kit"
 if [ -n "${AUTAU_ONNX:-}" ]; then
     cp Frameworks/model.onnx Frameworks/LICENSE-* Frameworks/ThirdPartyNotices-onnxruntime.txt "$app/"
 fi
 if [ -n "${AUTAU_HIFI:-}" ]; then
     cp Frameworks/vocoder.onnx Frameworks/NOTICE-vocoder.txt "$app/"
-    cp .build/checkouts/ou-classic-kit/Sources/COuHifisampler/LICENSE "$app/LICENSE-hifisampler"
+    cp .build/checkouts/ou-render-kit/Hifisampler/LICENSE "$app/LICENSE-hifisampler"
     echo "With Hifisampler: not for commercial use (CC BY-NC-SA 4.0)"
 fi
 if [ -n "$real" ]; then

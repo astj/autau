@@ -32,18 +32,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## worldline-kit
+## ou-render-kit
 
-<https://github.com/astj/worldline-kit>: the synthesis engine of OpenUtau (MIT) with WORLD, libpyin and libgvps (BSD),
-and the stretching and cross-fading of its WORLDLINE renderers, ported to C++.
-Fetched by Swift Package Manager; not in this repository. Its `THIRD_PARTY_NOTICES.md` has their license texts;
-`tools/build-component.sh` puts it into the component.
-
-## ou-classic-kit
-
-<https://github.com/astj/ou-classic-kit>: the wavtools of OpenUtau's CLASSIC renderer (MIT) and its resampler Hifisampler
-(Apache License 2.0, in `Sources/COuHifisampler`), with parts of other works. Fetched by Swift Package Manager; not in this
-repository. Its `THIRD_PARTY_NOTICES.md` has their license texts; `tools/build-component.sh` puts it into the component.
+<https://github.com/astj/ou-render-kit>: the synthesis engine of OpenUtau (MIT) with WORLD, libpyin and libgvps (BSD), the
+stretching and cross-fading of its WORLDLINE renderers and the wavtools of its CLASSIC renderer, ported to C++, and its
+resampler Hifisampler (Apache License 2.0, in `Hifisampler`), with parts of other works. Fetched by Swift Package Manager;
+not in this repository. Its `THIRD_PARTY_NOTICES.md` has their license texts; `tools/build-component.sh` puts it into the
+component, with its `LICENSE`.
 The plugin and the app only have Hifisampler inside when they are built with the vocoder below.
 
 ## ONNX Runtime

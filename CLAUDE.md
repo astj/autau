@@ -13,7 +13,7 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 
 ## してはいけないこと
 
-- **GPL のコードを入れない。** 特に OpenUtau の `cpp/worldline` にある `spline.h`（合成エンジンは [worldline-kit](https://github.com/astj/worldline-kit) にあり、そこで外してある）。このリポジトリは MIT で公開している。取り込んだコードは `THIRD_PARTY_NOTICES.md` に書く。
+- **GPL のコードを入れない。** 特に OpenUtau の `cpp/worldline` にある `spline.h`（合成エンジンは [ou-render-kit](https://github.com/astj/ou-render-kit) にあり、そこで外してある）。このリポジトリは MIT で公開している。取り込んだコードは `THIRD_PARTY_NOTICES.md` に書く。
 - **音源、他人の UST、それらから作った wav を commit しない。** 手元の音源で試した結果も同じ。テストには `AutauTestKit` が作る音源を使う。
 - **壊れたファイルでホストを落とさない。** 読み込んだ数値は、使う前に範囲を確かめる。読み込む形式を増やしたら `DamagedFileTests` にも足す。
 - **オーディオスレッド（`ark_process` と、描画の呼び出し）で、確保・ロック・Swift の実行をしない。** 例外はオフライン描画で合成を待つときだけ。
@@ -27,7 +27,7 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 - iPad の AUv3 は `AutauUnit` と `CAudioUnitV3`、拡張とホスト役は `app/`。Mac の v2 と種別・保存する状態を揃える（design.md 6 章）。
 - Linux でビルドされないのは、`AutauEditor` の SwiftUI を使うファイル（`EditorModel`、`EditorView`、`EditorTools`、`PianoRollView`、`LaneView`、`VoiceView`）、`Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行、`AutauUnit` と `CAudioUnitV3` の中身、`app/`。計算や判断はここに置かず、`PianoRollLayout` のように Linux でもテストできる側に置く。
 - 合成方法を足すときは design.md の「合成方法の選択」。ONNX Runtime を使うのは `AutauOnnx` だけにし、`AutauCore` には入れない。拡張はメモリの上限が小さいので、増やす変更をしたら 10 章の「メモリ」のやり方で測る。
-- 合成エンジン（C/C++）、フレーズの伸縮とクロスフェード（`CPhrase`）、分離モデルの前後の計算は worldline-kit、CLASSIC の wavtool と Hifisampler の計算は ou-classic-kit を直し、`Package.swift` の `revision` を上げる。手元で試すときは `swift package edit <パッケージ名> --path <フォルダ>`。
+- 合成エンジン（C/C++）、フレーズの伸縮とクロスフェード（`CPhrase`）、分離モデルの前後の計算、CLASSIC の wavtool、Hifisampler の計算は ou-render-kit を直し、`Package.swift` の `revision` を上げる。手元で試すときは `swift package edit <パッケージ名> --path <フォルダ>`。
 - 音は OpenUtau（WORLDLINE-R）に合わせる。変えるときは意図した違いとして design.md に書く。
 - .NET の `Math.Round` は偶数丸めなので、移植では `.rounded(.toNearestOrEven)` を使う。
 - Linux 用の `CAppleAudio` は Apple のヘッダの代わりの自前の宣言。必要になったものだけ足す。ヘッダの中身を写さない。
