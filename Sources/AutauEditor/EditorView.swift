@@ -152,7 +152,7 @@ public struct EditorView: View {
                     }
                 }
             }
-            ForEach(explanations, id: \.self) { Text($0) }
+            if let explanation { Text(explanation) }
         } label: {
             // The names differ at their ends.
             Label(model.status.renderer.rawValue, systemImage: "gearshape").lineLimit(1).truncationMode(.head)
@@ -161,10 +161,13 @@ public struct EditorView: View {
         .help("レンダラー（合成方法）を選びます。")
     }
 
-    /// For what the names do not tell.
-    private var explanations: [String] {
-        (model.instrument.renderers.contains(.worldlineR11) ? ["R1.1 は、初めて使う音の準備に時間がかかります。"] : [])
-            + (model.status.renderer == .classic && model.instrument.resamplers.contains(.hifisampler) ? ["hifisampler は、合成に時間がかかります。"] : [])
+    /// For what the names do not tell. The menu has no room for all of it.
+    private var explanation: String? {
+        if model.status.renderer == .classic {
+            model.instrument.resamplers.contains(.hifisampler) ? "hifisampler は、合成に時間がかかります。" : nil
+        } else {
+            model.instrument.renderers.contains(.worldlineR11) ? "R1.1 は、初めて使う音の準備に時間がかかります。" : nil
+        }
     }
 
     /// Not while text is typed, where these keys are for the text.

@@ -3,7 +3,7 @@ import Foundation
 
 /// Gives the network of a vocoder notes of any length, one at a time.
 final class Vocoder: Sendable {
-    /// 3 s, for which it takes some 260 MB. OpenUtau always gives it whole notes, and so does this with the usual ones.
+    /// 3 s, for which it takes some 170 MB with its weights. OpenUtau always gives it whole notes, and so does this with the usual ones.
     static let longestPiece = 256
     /// Where there is not enough memory for the usual pieces.
     static let shortPiece = 64
@@ -26,7 +26,7 @@ final class Vocoder: Sendable {
     }
 
     /// What the network takes, with its weights and something to spare for the rest of the program.
-    static func memory(forFrames frames: Int) -> Int { (130 << 20) + frames * (1100 << 10) }
+    static func memory(forFrames frames: Int) -> Int { (140 << 20) + frames * (250 << 10) }
 
     /// Does something else that takes a lot of memory, and keeps the network from running meanwhile.
     func whileIdle<T>(_ body: () throws -> T) rethrows -> T { try lock.withLock(body) }

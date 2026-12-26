@@ -37,7 +37,7 @@ static bool ok(const OrtApi *api, OrtStatus *status, char *message, size_t messa
 // What a run needs comes in large blocks of ever other sizes. malloc of macOS and iOS keeps those for later, which makes
 // for twice the memory; these go back to the system at once.
 
-enum { header_size = 64, smallest_mapping = 1 << 16 };
+enum { header_size = 64, smallest_mapping = 1 << 16, smallest_page = 1 << 12 };
 
 static void *ORT_API_CALL allocate(OrtAllocator *allocator, size_t size) {
     (void)allocator;
@@ -47,6 +47,9 @@ static void *ORT_API_CALL allocate(OrtAllocator *allocator, size_t size) {
     if (size >= smallest_mapping) {
         block = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (block == MAP_FAILED) return NULL;
+        // Several threads that touch a new page at the same time each get one for a moment, which counted for up to 200 MB
+        // with the vocoder of Hifisampler.
+        for (size_t i = 0; i < size; i += smallest_page) ((volatile char *)block)[i] = 0;
     } else if (posix_memalign(&block, header_size, size) != 0) {
         return NULL;
     }
