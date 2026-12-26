@@ -15,7 +15,7 @@ struct VoiceView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(content.selection.isEmpty ? "音符のプロパティ（曲全体）" : "音符のプロパティ（選択中の \(content.selection.count) 音）").font(.headline)
                 Text("名前をタップすると、説明が出ます。").font(.caption).foregroundColor(.secondary)
-                ForEach(Self.expressions, id: \.expression) { item in
+                ForEach(Self.expressions.filter { model.status.renderer.expressions.contains($0.expression) }, id: \.expression) { item in
                     ValueRow(label: item.label, range: item.expression.range, value: content.value(of: item.expression),
                              reset: content.isSet(item.expression) ? { model.change { $0.set(nil, for: item.expression) } } : nil) { value in
                         model.change { $0.set(value, for: item.expression) }
@@ -46,9 +46,14 @@ struct VoiceView: View {
     private static let expressions: [(expression: NoteExpression, label: ValueLabel)] = [
         (.volume, .init("音量", "VOL", "音符の音の大きさ。100 が標準です。")),
         (.velocity, .init("子音速度", "VEL", "子音の速さ。100 が標準で、大きいほど子音が短く、小さいほど長くなります。")),
+        (.attack, .init("attack", "ATK", "音の出だしの大きさ。100 が標準で、大きいほど出だしが強く、小さいほど弱くなります。")),
+        (.decay, .init("decay", "DEC", "音の終わりに向けて、どれだけ小さくしていくか。0 で小さくしません。")),
         (.modulation, .init("モジュレーション", "MOD", "録音した声がもともと持つ音程の揺れを、どれだけ残すか。0 で揺れをなくし、100 でそのまま残します。")),
         (.gender, .init("gender", "GEN / g フラグ", "声の太さ。＋で太く低い声、−で細く高い声の感じになります。音の高さは変わりません。")),
         (.breath, .init("breath", "BRE / B フラグ", "息の成分の量。50 で録音のまま、大きいほど息が多く、小さいほど少なくなります。")),
+        (.tension, .init("tension", "TEN / Mt フラグ", "声の張り。＋で張った強い声、−で力を抜いた声の感じになります。")),
+        (.breathiness, .init("breathiness", "BREA / Mb フラグ", "息の成分の量。0 で録音のまま、＋で息が多く、−で少なくなります。")),
+        (.voicing, .init("voicing", "VOI / Mv フラグ", "声帯の響きの量。100 で録音のまま、小さいほどささやき声に近づきます。")),
     ]
 }
 

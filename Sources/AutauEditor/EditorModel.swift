@@ -22,6 +22,9 @@ public final class EditorModel: ObservableObject {
         var renderer = Instrument.RendererName.usual
         /// The one that the song asks for, when it does not work here.
         var missingRenderer: String?
+        var wavtool = Renderer.Wavtool.usual
+        /// Like `missingRenderer`, while CLASSIC is in use.
+        var missingWavtool: String?
         var phraseCount = 0
         var finishedCount = 0
         /// By index of the note.
@@ -127,6 +130,8 @@ public final class EditorModel: ObservableObject {
         }
         status.renderer = instrument.renderer
         status.missingRenderer = document.renderer.flatMap { $0 == status.renderer.rawValue ? nil : $0 }
+        status.wavtool = instrument.wavtool
+        status.missingWavtool = document.wavtool.flatMap { $0 == status.wavtool.rawValue || status.renderer != .classic ? nil : $0 }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
         status.problems = Dictionary(session.problems.map { ($0.noteIndex, $0.kind) }) { first, _ in first }
@@ -181,6 +186,12 @@ public final class EditorModel: ObservableObject {
     func setRenderer(_ renderer: Instrument.RendererName) {
         guard document.renderer ?? Instrument.RendererName.usual.rawValue != renderer.rawValue else { return }
         instrument.setRenderer(renderer)
+        refresh()
+    }
+
+    func setWavtool(_ wavtool: Renderer.Wavtool) {
+        guard document.wavtool ?? Renderer.Wavtool.usual.rawValue != wavtool.rawValue else { return }
+        instrument.setWavtool(wavtool)
         refresh()
     }
 

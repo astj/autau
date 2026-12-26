@@ -31,6 +31,11 @@ if let index = arguments.firstIndex(of: "--r11"), index + 1 < arguments.count {
         fail("\(error)")
     }
 }
+if let index = arguments.firstIndex(of: "--classic"), index + 1 < arguments.count {
+    guard let wavtool = Renderer.Wavtool(rawValue: arguments[index + 1]) else { fail("no such wavtool: \(arguments[index + 1])") }
+    arguments.removeSubrange(index...index + 1)
+    engine = .classic(wavtool: wavtool)
+}
 switch (arguments.first, arguments.count) {
 case ("render", 4):
     let paths = arguments.dropFirst().map { URL(fileURLWithPath: $0) }
@@ -73,9 +78,10 @@ case ("make-test-data", 2):
     }
 default:
     fail("""
-        usage: autau-cli render [--aliases] [--r11 <folder>] <voicebank folder> <file.ust|file.mid> <output.wav>
+        usage: autau-cli render [--aliases] [--r11 <folder> | --classic <wavtool>] <voicebank folder> <file.ust|file.mid> <output.wav>
                    --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
                    --r11: use WORLDLINE-R1.1, with what tools/fetch-hnsep.sh put into the folder
+                   --classic: use CLASSIC, with convergence, coalesce or simple
                autau-cli make-test-data <folder>
                    write synthetic voicebanks and songs
         """, code: 2)

@@ -40,6 +40,8 @@ public final class Renderer: Sendable {
         case convergence
         case coalesce
         case simple
+
+        public static let usual = convergence
     }
 
     public static let sampleRate = Worldline.sampleRate
