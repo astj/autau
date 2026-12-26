@@ -9,13 +9,17 @@ struct RollPanels: Equatable {
     /// The phonemes are there from the start, so they leave more.
     private static let leastWithPhonemes: CGFloat = 200
 
+    /// The keyboard of an iPad on its side leaves less, one of an upright iPad more.
+    private static let leastForLyric: CGFloat = 400
+
     /// nil when it is not shown.
     var expressionHeight: CGFloat?
     var arePhonemesShown = false
 
-    init(height: CGFloat, settings: EditorSettings) {
+    /// - Parameter isLyricEdited: the lyric is written in the roll, which then goes first.
+    init(height: CGFloat, settings: EditorSettings, isLyricEdited: Bool = false) {
         var left = height
-        if settings.areExpressionsShown, Self.hasRoomForExpressions(height) {
+        if settings.areExpressionsShown, Self.hasRoomForExpressions(height), !isLyricEdited || height >= Self.leastForLyric {
             let chosen = min(max(settings.expressionHeight, Self.expressionHeights.lowerBound), Self.expressionHeights.upperBound)
             expressionHeight = min(chosen, height - Self.least)
             left -= expressionHeight!

@@ -71,7 +71,8 @@ struct PhonemeStrip: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .frame(width: PianoRollView.keyboardWidth)
+        // macOS keeps only the text of the label.
+        .frame(width: PianoRollView.keyboardWidth, height: RollPanels.phonemeHeight)
         .popover(isPresented: $isExplained) {
             Explanation(title: "音素", text: """
                 音符の歌詞から作られた音素です。

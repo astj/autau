@@ -52,7 +52,7 @@ struct PianoRollView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let panels = RollPanels(height: geometry.size.height, settings: model.settings)
+            let panels = RollPanels(height: geometry.size.height, settings: model.settings, isLyricEdited: model.lyricIndex != nil)
             VStack(spacing: 0) {
                 roll
                 if panels.arePhonemesShown {

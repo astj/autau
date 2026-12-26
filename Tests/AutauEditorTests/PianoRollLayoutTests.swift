@@ -85,6 +85,8 @@ struct PianoRollLayoutTests {
         settings.expressionHeight = 1000
         #expect(RollPanels(height: 600, settings: settings).expressionHeight == 400 && !RollPanels(height: 600, settings: settings).arePhonemesShown)
         #expect(RollPanels(height: 200, settings: settings).expressionHeight == 110 && RollPanels(height: 180, settings: settings).expressionHeight == nil)
+        #expect(RollPanels(height: 280, settings: settings, isLyricEdited: true).expressionHeight == nil)
+        #expect(RollPanels(height: 600, settings: settings, isLyricEdited: true).expressionHeight == 400)
     }
 
     @Test func startsAtTheMelody() {
