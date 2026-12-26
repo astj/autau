@@ -217,6 +217,11 @@ public struct PhonemePlace: Hashable, Sendable {
     public struct EnvelopePoint: Hashable, Sendable {
         public var x: Float
         public var y: Float
+
+        package init(x: Float, y: Float) {
+            self.x = x
+            self.y = y
+        }
     }
 
     /// Index into the score's notes.
@@ -235,6 +240,20 @@ public struct PhonemePlace: Hashable, Sendable {
     public var overlap: Double
     /// Start, end of the fade-in, start of the sound proper, start of the fade-out, end.
     public var envelope: [EnvelopePoint]
+
+    package init(noteIndex: Int, index: Int = 0, alias: String, position: Int, duration: Int, positionMs: Double, endMs: Double,
+                 preutter: Double, overlap: Double, envelope: [EnvelopePoint]) {
+        self.noteIndex = noteIndex
+        self.index = index
+        self.alias = alias
+        self.position = position
+        self.duration = duration
+        self.positionMs = positionMs
+        self.endMs = endMs
+        self.preutter = preutter
+        self.overlap = overlap
+        self.envelope = envelope
+    }
 
     init(_ phoneme: Phoneme) {
         noteIndex = phoneme.noteIndex

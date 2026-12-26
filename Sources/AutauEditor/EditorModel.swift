@@ -32,6 +32,8 @@ public final class EditorModel: ObservableObject {
         var finishedCount = 0
         /// By index of the note.
         var problems: [Int: RenderProblem.Kind] = [:]
+        /// Where the sounds of the notes went, when the song was last looked at.
+        var phonemes: [PhonemePlace] = []
         var error: String?
         var isPlaying = false
         var isTempoWrong = false
@@ -144,6 +146,7 @@ public final class EditorModel: ObservableObject {
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
         status.problems = Dictionary(session.problems.map { ($0.noteIndex, $0.kind) }) { first, _ in first }
+        status.phonemes = session.phonemes
         let unprepared = session.errors.count { ($0.underlying as? HarmonicSeparator.Failure) == .notEnoughMemory }
         let unsung = session.errors.count { $0.underlying is ResamplerOutOfMemory }
         if unprepared + unsung > 0 {
@@ -265,6 +268,36 @@ public final class EditorModel: ObservableObject {
         apply(content)
         show(nil)
     }
+
+    // MARK: Lane
+
+    var lanes: [LaneKind] { status.renderer.lanes(resampler: status.resampler) }
+
+    /// What the lane shows.
+    var lane: LaneKind { lanes.contains(settings.lane) ? settings.lane : .phonemes }
+
+    func beginLaneDrag(at point: CGPoint, layout: LaneLayout) -> (any EditorDrag)? {
+        endLyric()
+        return switch lane {
+        case .phonemes: PhonemeDrag(from: point, content: content, places: status.phonemes, layout: layout)
+        case .curve(let expression): LaneStroke(from: point, content: content, expression: expression, layout: layout, pen: settings.lanePen)
+        }
+    }
+
+    func tapLane(at point: CGPoint, layout: LaneLayout) {
+        endLyric()
+        guard lane == .phonemes else { return }
+        apply(content.tappedPhoneme(at: point, in: status.phonemes, layout: layout))
+    }
+
+    func doubleTapLane(at point: CGPoint, layout: LaneLayout) {
+        guard lane == .phonemes, let index = layout.hitPhoneme(at: point, in: status.phonemes) else { return }
+        let place = status.phonemes[index]
+        guard content.change(of: place) != nil else { return }
+        change { $0.resetPhoneme(place) }
+    }
+
+    // MARK: Clipboard
 
     func copy() { clipboard = content.copied }
 

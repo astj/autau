@@ -55,6 +55,11 @@ struct EditorSettings: Equatable {
     var pitchPen = PitchPen.draw
     /// Whether a drawn pitch is all there is, instead of having the vibrato on top.
     var overwritesPitch = false
+    var isLaneShown = false
+    /// What was picked for the lane, also while the renderer does not have it.
+    var lane = LaneKind.phonemes
+    /// For the curves in the lane.
+    var lanePen = PitchPen.draw
     static let lyric = "あ"
 }
 
