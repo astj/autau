@@ -90,7 +90,7 @@ struct LaneEditingTests {
         let place = drag.place(at: longer)
         #expect(place.preutter == 160 && place.position == 965 && place.envelope[0].x == -160 && place.envelope[1].x == -110)
         // Down to nothing, and up to the start of the one before.
-        #expect(change(drag.content(at: moved(start, by: 5000)), 1)?.preutter == 10 - 120)
+        #expect(change(drag.content(at: moved(start, by: 5000)), 1)?.preutter == -110)
         #expect(drag.place(at: moved(start, by: 5000)).preutter == 0)
         #expect(drag.place(at: moved(start, by: -5000)).preutter == 485)
     }
