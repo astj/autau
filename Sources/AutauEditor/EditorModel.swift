@@ -420,7 +420,7 @@ public final class EditorModel: ObservableObject {
         endLyric()
         switch settings.tool {
         case .pitchPoint: return PitchPointDrag(from: point, content: content, layout: layout, timeAxis: timeAxis)
-        case .drawPitch: return PitchStroke(from: point, content: content, layout: layout, settings: settings)
+        case .drawPitch: return PitchStroke(from: point, content: content, layout: layout, settings: settings, change: change)
         case .select, .draw:
             if hasVibratoHandles, let drag = VibratoDrag(from: point, content: content, layout: layout) { return drag }
             let drag = NoteDrag(from: point, content: content, layout: layout, settings: settings, change: change)
@@ -467,9 +467,9 @@ public final class EditorModel: ObservableObject {
         return PhonemeDrag(from: point, content: content, places: status.phonemes, layout: layout)
     }
 
-    func beginStroke(at point: CGPoint, layout: LaneLayout) -> LaneStroke {
+    func beginStroke(at point: CGPoint, layout: LaneLayout, change: SelectionChange = .replace) -> LaneStroke {
         endLyric()
-        return LaneStroke(from: point, content: content, expression: expression, layout: layout, pen: settings.curvePen)
+        return LaneStroke(from: point, content: content, expression: expression, layout: layout, pen: settings.curvePen.switched(by: change))
     }
 
     func tapPhoneme(at point: CGPoint, layout: LaneLayout) {

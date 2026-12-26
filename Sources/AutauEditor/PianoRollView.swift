@@ -82,18 +82,13 @@ struct PianoRollView: View {
                 scrollView(grid: grid)
                 keyboard
                 #if os(macOS)
-                MouseArea(mouse: mouse) { menu(at: $0, grid: grid) }
+                MouseArea(mouse: mouse, menu: { menu(at: $0, grid: grid) }) { pointer(at: $0, grid: grid, change: $1) }
                 #endif
                 noteBar(grid: grid)
                 lyricField(grid: grid)
                 ruler
                 notices
             }
-            #if os(macOS)
-            .onContinuousHover { phase in
-                if case .active(let place) = phase { mouse.place = place } else { mouse.place = nil }
-            }
-            #endif
             .onAppear { showSong(grid: grid) }
             .onChange(of: model.document.score.name) { _ in showSong(grid: grid) }
             .onChange(of: model.openedSongs) { _ in
@@ -201,6 +196,20 @@ struct PianoRollView: View {
         guard CGRect(origin: .zero, size: grid).contains(place) else { return [] }
         return model.menu(at: CGPoint(x: place.x + offset.x, y: place.y + offset.y), layout: layout)
     }
+
+    private func pointer(at place: CGPoint, grid: CGSize, change: SelectionChange) -> PointerShape? {
+        let place = position(place), point = CGPoint(x: place.x + offset.x, y: place.y + offset.y)
+        // The keys sound.
+        if place.x < 0 { return place.y < 0 ? .arrow : .hand }
+        if place.y < 0 || noticeFrames(grid: grid).contains(where: { $0.contains(place) }) { return .arrow }
+        // The field for a lyric has its own.
+        if let index = model.lyricIndex, model.content.score.notes.indices.contains(index) {
+            let frame = layout.frame(of: model.content.score.notes[index])
+            if CGRect(x: frame.minX, y: frame.midY - 15, width: max(frame.width, 96), height: 30).contains(point) { return nil }
+        }
+        return model.content.pointer(at: point, layout: layout, timeAxis: model.timeAxis,
+                                     settings: model.settings, hasVibratoHandles: model.hasVibratoHandles, change: change)
+    }
     #endif
 
     #if canImport(UIKit)
@@ -245,6 +254,9 @@ struct PianoRollView: View {
         vibrato = (drag as? VibratoDrag).map { ("\($0.kind.title) \(Int($0.value(at: point))) \($0.kind.unit)", point) }
         model.hear(drag, at: point)
         self.drag = drag
+        #if os(macOS)
+        if (drag as? NoteDrag)?.moves == true || drag is PitchPointDrag { mouse.show(.closedHand) }
+        #endif
     }
 
     private func end(at point: CGPoint) {
@@ -258,6 +270,9 @@ struct PianoRollView: View {
         range = nil
         vibrato = nil
         model.endGuide()
+        #if os(macOS)
+        mouse.update()
+        #endif
     }
 
     private func cancelDrag() {
@@ -281,7 +296,7 @@ struct PianoRollView: View {
                 .updating($isTouching) { _, isTouching, _ in isTouching = true }
                 .onChanged { value in
                     guard pinchStart == nil else { return }
-                    let change = change ?? Self.changeByKeys
+                    let change = change ?? .byKeys
                     self.change = change
                     let start = position(value.startLocation)
                     if drag == nil, hypot(value.translation.width, value.translation.height) < NoteDrag.minimumDistance {
@@ -322,14 +337,6 @@ struct PianoRollView: View {
         }
     }
 
-    private static var changeByKeys: SelectionChange {
-        #if os(macOS)
-        let keys = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
-        return keys.contains(.command) ? .toggle : keys.contains(.shift) ? .extend : .replace
-        #else
-        return .replace
-        #endif
-    }
 
     private var takesAllTouches: Bool {
         #if os(macOS)

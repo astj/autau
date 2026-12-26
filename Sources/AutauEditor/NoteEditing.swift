@@ -320,6 +320,9 @@ struct NoteDrag {
         kind = .range
     }
 
+    /// Whether it takes notes elsewhere.
+    var moves: Bool { if case .move = kind { true } else { false } }
+
     /// The note that the drag has hold of.
     var selection: IndexSet { content.selection }
 

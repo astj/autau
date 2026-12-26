@@ -166,10 +166,10 @@ struct PitchStroke: EditorDrag {
     private let base: [PitchLine]
     private var stroke: CurveStroke
 
-    init(from start: CGPoint, content: EditorContent, layout: PianoRollLayout, settings: EditorSettings) {
+    init(from start: CGPoint, content: EditorContent, layout: PianoRollLayout, settings: EditorSettings, change: SelectionChange = .replace) {
         self.content = content
         self.layout = layout
-        resets = settings.pitchPen == .reset
+        resets = settings.pitchPen.switched(by: change) == .reset
         stroke = CurveStroke(from: start, score: content.score, layout: layout)
         var score = content.score
         score.pitchDeviation = DrawnCurve()

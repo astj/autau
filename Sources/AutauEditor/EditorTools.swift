@@ -149,7 +149,7 @@ struct EditorTools: View {
     private var pitchPenSettings: some View {
         ToolHelp(title: EditorTool.drawPitch.title, text: """
             なぞったとおりにピッチを描きます。描いた分は、音符のピッチに足す曲線（PITD）になります。
-            「リセット」に切り替えてなぞると、そこに描いた分が消えます。
+            「リセット」に切り替えてなぞると、そこに描いた分が消えます。\(PitchPen.keyHelp)
             音符を動かしても、描いた曲線は元の場所に残ります。
             2 本指で、スクロールと拡大ができます。
             ピッチ上書きモードがオフのときは、描いた線を中心にビブラートがかかります。オンのときは、描いた線のとおりになります。
@@ -242,6 +242,17 @@ struct Explanation: View {
         }
         .frame(width: 380, alignment: .leading)
         .padding()
+    }
+}
+
+extension PitchPen {
+    /// Goes on in the same line.
+    static var keyHelp: String {
+        #if os(macOS)
+        "⌘ を押している間は、描画とリセットが入れ替わります。"
+        #else
+        ""
+        #endif
     }
 }
 

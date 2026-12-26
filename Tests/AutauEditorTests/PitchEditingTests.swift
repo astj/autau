@@ -75,6 +75,32 @@ struct PitchEditingTests {
         var eraser = PitchStroke(from: point(330, 70), content: drawn, layout: layout, settings: EditorSettings(tool: .drawPitch, pitchPen: .reset))
         let erased = eraser.content(at: point(200, 70))
         #expect(deviation(erased, at: 250) == 0 && abs(deviation(erased, at: 150) - 100) <= 1)
+        // The key changes to the other pen, whichever that is.
+        var switched = PitchStroke(from: point(330, 70), content: drawn, layout: layout, settings: settings, change: .toggle)
+        #expect(switched.content(at: point(200, 70)) == erased)
+        var back = PitchStroke(from: point(100, 60), content: content, layout: layout, settings: EditorSettings(tool: .drawPitch, pitchPen: .reset), change: .toggle)
+        #expect(deviation(back.content(at: point(300, 62)), at: 300) == 200)
+    }
+
+    @Test func pointers() {
+        var content = content
+        func pointer(_ tick: Double, _ tone: Float, _ tool: EditorTool, _ change: SelectionChange = .replace, pen: PitchPen = .draw) -> PointerShape {
+            content.pointer(at: point(tick, tone), layout: layout, timeAxis: axis, settings: EditorSettings(tool: tool, pitchPen: pen),
+                            hasVibratoHandles: tool == .select, change: change)
+        }
+        #expect(pointer(200, 60, .select) == .arrow && pointer(475, 60, .select) == .sideways && pointer(200, 70, .select) == .cross)
+        #expect(pointer(200, 60, .draw) == .arrow && pointer(475, 60, .draw) == .sideways && pointer(200, 70, .draw) == .pencil)
+        // With a key, the pen selects.
+        #expect(pointer(200, 70, .draw, .extend) == .cross)
+        #expect(pointer(200, 70, .drawPitch) == .pencil && pointer(200, 60, .drawPitch, .toggle) == .eraser)
+        #expect(pointer(200, 70, .drawPitch, pen: .reset) == .eraser && pointer(200, 70, .drawPitch, .toggle, pen: .reset) == .pencil)
+        // The first point is at the pitch of the note before.
+        #expect(pointer(380, 60, .pitchPoint) == .hand && pointer(530, 64, .pitchPoint) == .add && pointer(200, 80, .pitchPoint) == .arrow)
+        content.selection = [2]
+        let shapes = layout.vibratoHandles(of: content.score.notes[2]).map {
+            content.pointer(at: $0.position, layout: layout, timeAxis: axis, settings: EditorSettings(), hasVibratoHandles: true, change: .replace)
+        }
+        #expect(shapes == [.sideways, .upright, .sideways])
     }
 
     /// Where a line is drawn, that is the pitch: around bends always, and around a vibrato when it is overwritten.

@@ -311,7 +311,7 @@ struct LaneStroke: EditorDrag {
     private let content: EditorContent
     private let layout: LaneLayout
     private let expression: CurveExpression
-    private let resets: Bool
+    let resets: Bool
     private var stroke: CurveStroke
 
     init(from start: CGPoint, content: EditorContent, expression: CurveExpression, layout: LaneLayout, pen: PitchPen) {

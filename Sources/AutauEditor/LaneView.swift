@@ -47,6 +47,8 @@ struct PhonemeStrip: View {
             }
         } hold: { point in
             held = model.phoneme(at: point, layout: layout)
+        } pointer: { point, _ in
+            layout.hitHandle(at: point, in: model.status.phonemes) == nil ? .arrow : .sideways
         }
         .overlay(alignment: .topLeading) { menuOfHeld }
         .overlay(alignment: .topLeading) { header }
@@ -156,8 +158,8 @@ struct ExpressionPanel: View {
     var scroll: (CGFloat) -> Void
 
     static let headerHeight: CGFloat = 36
-    /// Where a drag is.
-    @State private var touch: CGPoint?
+    /// Where a drag is, and whether it resets.
+    @State private var touch: (place: CGPoint, resets: Bool)?
     /// The height when a drag of the edge began.
     @State private var heightStart: CGFloat?
 
@@ -167,12 +169,14 @@ struct ExpressionPanel: View {
         VStack(spacing: 0) {
             header.frame(height: Self.headerHeight)
             Lane(model: model, layout: layout, left: left, scroll: scroll, draw: draw) { point in
-                model.beginStroke(at: point, layout: layout)
-            } moved: { _, point in
-                touch = point
+                model.beginStroke(at: point, layout: layout, change: .byKeys)
+            } moved: { drag, point in
+                touch = (point, (drag as? LaneStroke)?.resets == true)
             } ended: { _ in
                 touch = nil
             } tap: { _ in
+            } pointer: { _, change in
+                model.settings.curvePen.switched(by: change).pointer
             }
         }
         .frame(height: height)
@@ -211,7 +215,7 @@ struct ExpressionPanel: View {
             .fixedSize()
             ToolHelp(title: "\(model.expression.abbreviation) \(model.expression.title)", text: """
                 なぞったとおりにカーブを描きます。横の線が標準の値（\(model.expression.text(for: model.expression.usual))）です。
-                「リセット」に切り替えてなぞると、そこが標準の値に戻ります。
+                「リセット」に切り替えてなぞると、そこが標準の値に戻ります。\(PitchPen.keyHelp)
                 音符を動かしても、描いたカーブは元の場所に残ります。
                 薄い線は直前に見ていたカーブで、音符ごとの薄い横線は「プロパティ」で決めた値です。音符の値とカーブの値は足し合わされます。
                 """)
@@ -235,6 +239,9 @@ struct ExpressionPanel: View {
                     model.settings.expressionHeight = min(max(start - value.translation.height, range.lowerBound), range.upperBound)
                 }
                 .onEnded { _ in heightStart = nil })
+            #if os(macOS)
+            .overlay { MouseArea { _, _ in .upright } }
+            #endif
             .offset(y: -6)
             .accessibilityLabel("表情の高さ")
     }
@@ -263,8 +270,8 @@ struct ExpressionPanel: View {
             column.draw(Text(text).font(.system(size: 11).monospacedDigit()).foregroundColor(.secondary),
                         at: CGPoint(x: PianoRollView.keyboardWidth - 5, y: y), anchor: .trailing)
         }
-        guard let touch else { return }
-        let value = model.settings.curvePen == .reset ? expression.usual : layout.value(atY: layout.snapped(touch.y, of: expression), of: expression)
+        guard let (touch, resets) = touch else { return }
+        let value = resets ? expression.usual : layout.value(atY: layout.snapped(touch.y, of: expression), of: expression)
         let text = context.resolve(Text(expression.text(for: value)).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundColor(.primary))
         let size = text.measure(in: CGSize(width: 1000, height: visible.height))
         // Beside the finger, on the side with room for it.
@@ -291,6 +298,8 @@ private struct Lane: View {
     var ended: (Bool) -> Void
     var tap: (CGPoint) -> Void
     var hold: ((CGPoint) -> Void)?
+    /// For a mouse, with what the keys that are held do.
+    var pointer: (CGPoint, SelectionChange) -> PointerShape
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var drag: (any EditorDrag)?
@@ -312,6 +321,9 @@ private struct Lane: View {
                 Color.clear.contentShape(Rectangle())
                     .padding(.leading, PianoRollView.keyboardWidth)
                     .gesture(gesture)
+                #if os(macOS)
+                MouseArea { place, change in place.x < PianoRollView.keyboardWidth ? .arrow : pointer(position(place), change) }
+                #endif
             }
         }
         .frame(height: layout.height)
