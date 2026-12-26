@@ -212,11 +212,12 @@ struct LaneEditingTests {
     // MARK: What there is
 
     @Test func lanesOfRenderers() {
-        #expect(LaneKind.allCases.count == 6 && LaneKind.allCases.first == .phonemes)
-        #expect(Instrument.RendererName.classic.lanes(resampler: .hifisampler) == [.phonemes, .curve(.dynamics)])
-        #expect(Instrument.RendererName.classic.lanes(resampler: .worldline) == LaneKind.allCases)
+        #expect(LaneKind.allCases.count == 7 && LaneKind.allCases.first == .phonemes)
+        let withoutGrowl = LaneKind.allCases.filter { $0 != .curve(.growl) }
+        #expect(Instrument.RendererName.classic.lanes(resampler: .hifisampler) == LaneKind.allCases)
+        #expect(Instrument.RendererName.classic.lanes(resampler: .worldline) == withoutGrowl)
         // It is only kept for CLASSIC.
-        #expect(Instrument.RendererName.worldlineR.lanes(resampler: .hifisampler) == LaneKind.allCases)
+        #expect(Instrument.RendererName.worldlineR.lanes(resampler: .hifisampler) == withoutGrowl)
     }
 
     #if canImport(SwiftUI)

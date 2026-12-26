@@ -60,7 +60,12 @@ public final class Hifisampler: Resampler {
         if !addsNoise { note.seed = 0 }
 
         let bends = item.bends.map { Int32(clamping: $0) }
-        let tensionF0 = item.tension == 0 ? [] : item.f0(hopSize: 256)
+        let curves = [item.curves.gender, item.curves.tension, item.curves.breathiness, item.curves.voicing, item.curves.growl]
+        let curveCount = curves.map(\.count).max() ?? 0
+        guard curves.allSatisfy({ $0.isEmpty || $0.count == curveCount }) else { throw Failure.badItem }
+        /// All of them one after the other, for one pointer to keep.
+        let joined = curves.flatMap { $0 }
+        let tensionF0 = item.tension == 0 && item.curves.tension.isEmpty ? [] : item.f0(hopSize: 256)
         let levelF0 = item.normalize == 0 ? [] : item.f0(hopSize: 441)
         var harmonic: [Float] = []
 
@@ -77,9 +82,23 @@ public final class Hifisampler: Resampler {
                                 (note.bends, note.bendCount) = (bends.baseAddress, Int32(clamping: bends.count))
                                 (note.tensionF0, note.tensionF0Count) = (tensionF0.baseAddress, Int32(clamping: tensionF0.count))
                                 (note.levelF0, note.levelF0Count) = (levelF0.baseAddress, Int32(clamping: levelF0.count))
-                                var status: Int32 = 0
-                                if let sampler = OuHifisamplerCreate(&note, &status) { return sampler }
-                                throw Self.failure(status)
+                                return try joined.withUnsafeBufferPointer { joined in
+                                    var next = 0
+                                    func pointer(_ curve: [Float]) -> UnsafePointer<Float>? {
+                                        guard !curve.isEmpty, let start = joined.baseAddress else { return nil }
+                                        defer { next += curve.count }
+                                        return start + next
+                                    }
+                                    note.genderCurve = pointer(curves[0])
+                                    note.tensionCurve = pointer(curves[1])
+                                    note.breathinessCurve = pointer(curves[2])
+                                    note.voicingCurve = pointer(curves[3])
+                                    note.growlCurve = pointer(curves[4])
+                                    note.curveCount = Int32(clamping: curveCount)
+                                    var status: Int32 = 0
+                                    if let sampler = OuHifisamplerCreate(&note, &status) { return sampler }
+                                    throw Self.failure(status)
+                                }
                             }
                         }
                     }

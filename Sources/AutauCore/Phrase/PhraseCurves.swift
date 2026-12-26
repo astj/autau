@@ -55,16 +55,19 @@ struct SoundCurves: Hashable {
     var tension: [Double] = []
     var breathiness: [Double] = []
     var voicing: [Double] = []
+    var growl: [Double] = []
 
     private static var kinds: [(CurveExpression, WritableKeyPath<SoundCurves, [Double]>)] {
-        [(.gender, \.gender), (.tension, \.tension), (.breathiness, \.breathiness), (.voicing, \.voicing)]
+        [(.gender, \.gender), (.tension, \.tension), (.breathiness, \.breathiness), (.voicing, \.voicing),
+         (.growl, \.growl)]
     }
 
     /// The curves of a phrase, `PitchCurve.interval` apart. nil when none of them changes anything there.
-    init?(_ score: Score, start: Int, count: Int) {
-        for (expression, path) in Self.kinds where !score[expression].isEmpty {
+    /// - Parameter takesGrowl: whether what sings has growl; its curve is left out otherwise.
+    init?(_ score: Score, start: Int, count: Int, takesGrowl: Bool) {
+        for (expression, path) in Self.kinds where !score[expression].isEmpty && (takesGrowl || expression != .growl) {
             let values = score[expression].values(from: start, count: count)
-            let unit = Double(1) / Double(expression == .voicing ? 100 : 200)
+            let unit = Double(1) / Double(expression == .voicing || expression == .growl ? 100 : 200)
             if values.contains(where: { $0 != 0 }) { self[keyPath: path] = values.map { Double($0) * unit } }
         }
         if isEmpty { return nil }

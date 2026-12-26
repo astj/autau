@@ -15,6 +15,7 @@ struct DamagedSongTests {
         document.score.notes[1].phonemeChanges = [PhonemeChange(index: 0, offset: 5, preutter: 10, overlap: -3, attackTime: 4, releaseTime: 6)]
         document.score[.dynamics] = DrawnCurve([.init(tick: 50, value: -60), .init(tick: 700, value: 30)])
         document.score[.voicing] = DrawnCurve([.init(tick: 50, value: -60), .init(tick: 700, value: -30)])
+        document.score[.growl] = DrawnCurve([.init(tick: 50, value: 60), .init(tick: 700, value: 30)])
         return document
     }()
 

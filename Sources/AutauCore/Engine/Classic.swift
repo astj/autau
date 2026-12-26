@@ -72,7 +72,7 @@ struct ClassicItem: Hashable, Sendable {
     }
 
     private let pitch: Pitch
-    /// Per WORLD frame. Only the built-in resampler takes them.
+    /// Per WORLD frame for the built-in resampler, and on the grid of the bends for others.
     private let curves: SoundCurves?
     private let startMs: Double
 
@@ -144,7 +144,12 @@ struct ClassicItem: Hashable, Sendable {
         guard isForWorldline else {
             let bends = isTooLong ? [] : (0..<count).map { Int(clamping: bend($0)) }
             pitch = .bends(bends, tone: phoneme.settings.tone, interval: step)
-            curves = nil
+            // Those that change nothing here are left out, which keeps the cache key of the note.
+            let sampled = isTooLong ? nil : drawn?.map { values in
+                let part = (0..<count).map { index in value(index) { values[$0] } }
+                return part.contains { $0 != 0 } ? part : []
+            }
+            curves = sampled?.isEmpty == false ? sampled : nil
             return
         }
 
@@ -166,11 +171,17 @@ struct ClassicItem: Hashable, Sendable {
     func item(for segment: Phrase.Segment, source: SourceSample, f0: @escaping @Sendable (Int) -> [Double],
               harmonic: @escaping @Sendable (HarmonicSeparator) throws -> [Float]) -> ResamplerItem? {
         guard case let .bends(bends, tone, interval) = pitch else { return nil }
+        func units(_ path: KeyPath<SoundCurves, [Double]>, _ scale: Double, _ usual: Double = 0) -> [Float] {
+            curves?[keyPath: path].map { Float($0 * scale + usual) } ?? []
+        }
+        let drawn = ResamplerItem.Curves(gender: units(\.gender, 200), tension: units(\.tension, 200),
+                                         breathiness: units(\.breathiness, 200), voicing: units(\.voicing, 100, 100),
+                                         growl: units(\.growl, 100))
         return ResamplerItem(samples: source.samples, peak: source.peak, offset: segment.offset, consonant: segment.consonant,
                              cutoff: segment.cutoff, length: segment.stretchedLength, tone: tone, bends: bends, bendInterval: interval,
                              velocity: segment.velocity, volume: segment.volume, normalize: segment.normalize, gender: segment.gender,
                              tension: flags.tension, breathiness: flags.breathiness, voicing: flags.voicing,
-                             makeF0: f0, makeHarmonic: harmonic)
+                             curves: drawn, makeF0: f0, makeHarmonic: harmonic)
     }
 
     /// With the built-in resampler. Nothing when the item is not for it.

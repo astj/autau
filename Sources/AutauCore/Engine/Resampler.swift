@@ -56,6 +56,19 @@ public struct ResamplerItem: Sendable {
     public var breathiness: Int
     public var voicing: Int
 
+    /// What was drawn: a value every `bendInterval` from the start of the audio, like `bends`. Empty for those that change
+    /// nothing. They add to the values above: from -100 to 100 with 0 for no change, but from 0 to 100 with 100 for no
+    /// change for `voicing`, and from 0 to 100 for `growl`.
+    public struct Curves: Sendable {
+        public var gender, tension, breathiness, voicing, growl: [Float]
+
+        public init(gender: [Float] = [], tension: [Float] = [], breathiness: [Float] = [], voicing: [Float] = [],
+                    growl: [Float] = []) {
+            (self.gender, self.tension, self.breathiness, self.voicing, self.growl) = (gender, tension, breathiness, voicing, growl)
+        }
+    }
+    public var curves = Curves()
+
     var makeF0: @Sendable (Int) -> [Double]
     var makeHarmonic: @Sendable (HarmonicSeparator) throws -> [Float]
 

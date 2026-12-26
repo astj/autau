@@ -28,7 +28,7 @@ let package = Package(
         // The synthesis engine of OpenUtau.
         .package(url: "https://github.com/astj/worldline-kit", revision: "ee61edaaf31a4eab39d1898579964756436402ee"),
         // The wavtools of OpenUtau's CLASSIC renderer, and Hifisampler.
-        .package(url: "https://github.com/astj/ou-classic-kit", revision: "0b4115f841e561389927b940fe7b46467e2b9075"),
+        .package(url: "https://github.com/astj/ou-classic-kit", revision: "bec7293ec1220811c8cd7474d5276ff85512a0f6"),
     ],
     targets: [
         // What runs on the audio thread.

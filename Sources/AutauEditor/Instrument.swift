@@ -60,7 +60,7 @@ public final class Instrument: @unchecked Sendable {
         /// What can be drawn that changes the sound, and the phonemes.
         /// - Parameter resampler: what CLASSIC uses.
         func lanes(resampler: ResamplerName) -> [LaneKind] {
-            self == .classic && resampler == .hifisampler ? [.phonemes, .curve(.dynamics)] : LaneKind.allCases
+            self == .classic && resampler == .hifisampler ? LaneKind.allCases : LaneKind.allCases.filter { $0 != .curve(.growl) }
         }
     }
 

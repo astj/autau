@@ -137,12 +137,14 @@ public enum CurveExpression: String, Codable, Hashable, Sendable, CaseIterable, 
     /// Tenths of a decibel; the lowest value is silence.
     case dynamics
     case gender, tension, breathiness, voicing
+    /// Only Hifisampler has it.
+    case growl
 
     public var range: ClosedRange<Int> {
         switch self {
         case .dynamics: -240...120
         case .gender, .tension, .breathiness: -100...100
-        case .voicing: 0...100
+        case .voicing, .growl: 0...100
         }
     }
 

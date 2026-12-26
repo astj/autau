@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/astj/ou-classic-kit",
       "state" : {
-        "revision" : "0b4115f841e561389927b940fe7b46467e2b9075"
+        "revision" : "bec7293ec1220811c8cd7474d5276ff85512a0f6"
       }
     },
     {

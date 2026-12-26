@@ -154,7 +154,8 @@ public struct Phrase: Hashable, Sendable {
                                         deviation: score.pitchDeviation)
         gains = PhraseGains(score[.dynamics], notes: layout, indices: notes, start: pitchStart, count: pitches.count, timeAxis: timeAxis,
                             phraseStart: start)
-        let drawn = SoundCurves(score, start: pitchStart, count: pitches.count)
+        let takesGrowl = if case let .classic(resampler, _) = engine { resampler != nil } else { false }
+        let drawn = SoundCurves(score, start: pitchStart, count: pitches.count, takesGrowl: takesGrowl)
         if case let .classic(resampler, wavtool) = engine {
             for (index, phoneme) in phonemes.enumerated() {
                 segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, score: score, pitches: pitches, curves: drawn,

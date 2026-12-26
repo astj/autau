@@ -51,11 +51,11 @@ struct HifisamplerTests {
 
     private func item(samples: [Float] = voice, offset: Double = 100, consonant: Double = 100, cutoff: Double = -700, length: Double = 600,
                       bends: [Int] = .init(repeating: 0, count: 100), bendInterval: Double = 5, velocity: Int = 100, gender: Int = 0,
-                      tension: Int = 0, breathiness: Int = 0, voicing: Int = 100) -> ResamplerItem {
+                      tension: Int = 0, breathiness: Int = 0, voicing: Int = 100, curves: ResamplerItem.Curves = .init()) -> ResamplerItem {
         ResamplerItem(samples: samples, peak: samples.lazy.map(abs).max() ?? 0, offset: offset, consonant: consonant, cutoff: cutoff,
                       length: length, tone: 60, bends: bends, bendInterval: bendInterval, velocity: velocity, volume: 100, normalize: 86,
                       gender: gender, tension: tension, breathiness: breathiness, voicing: voicing,
-                      makeF0: { .init(repeating: 220, count: samples.count / $0 + 1) }, makeHarmonic: { try $0.harmonic(of: samples) })
+                      curves: curves, makeF0: { .init(repeating: 220, count: samples.count / $0 + 1) }, makeHarmonic: { try $0.harmonic(of: samples) })
     }
 
     @Test(arguments: [Renderer.Wavtool.simple, .convergence, .coalesce]) func song(_ wavtool: Renderer.Wavtool) throws {
@@ -172,6 +172,58 @@ struct HifisamplerTests {
         #expect(throws: Hifisampler.Failure.self) { try Hifisampler(vocoder: vocoder).resample(split) }
     }
 
+    @Test func constantCurvesAreAsTheFields() throws {
+        let vocoder = SineVocoder()
+        let resampler = Hifisampler(vocoder: vocoder, separator: HarmonicSeparator(network: HalfMask()))
+        func sung(_ item: ResamplerItem) throws -> [[Float]] {
+            let audio = try resampler.resample(item)
+            return [vocoder.received.last!.mel, audio]
+        }
+        func constant(_ value: Float) -> [Float] { .init(repeating: value, count: 100) }
+        #expect(try sung(item(curves: .init(gender: constant(30)))) == sung(item(gender: 30)))
+        #expect(try sung(item(curves: .init(tension: constant(60)))) == sung(item(tension: 60)))
+        #expect(try sung(item(curves: .init(breathiness: constant(50)))) == sung(item(breathiness: 50)))
+        #expect(try sung(item(curves: .init(voicing: constant(50)))) == sung(item(voicing: 50)))
+    }
+
+    @Test func changingCurves() throws {
+        let vocoder = SineVocoder()
+        let resampler = Hifisampler(vocoder: vocoder, separator: HarmonicSeparator(network: HalfMask()))
+        let plain = try resampler.resample(item())
+        let mel = vocoder.received.last!.mel
+        let rising = (0..<100).map(Float.init), falling = rising.map { 100 - $0 }
+        for curves in [ResamplerItem.Curves(gender: rising), .init(tension: rising), .init(breathiness: rising), .init(voicing: falling)] {
+            _ = try resampler.resample(item(curves: curves))
+            #expect(vocoder.received.last!.mel != mel)
+        }
+        #expect(try resampler.resample(item(curves: .init(growl: rising))) != plain)
+        #expect(throws: Hifisampler.Failure.self) {
+            try resampler.resample(item(curves: .init(gender: rising, growl: .init(repeating: 50, count: 99))))
+        }
+    }
+
+    @Test(arguments: [(CurveExpression.gender, 60), (.growl, 80)])
+    func drawingOverOneNote(_ expression: CurveExpression, _ value: Int) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("autau-hifi-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try SampleSong.Voicebank.standard.write(to: folder)
+        let vocoder = SineVocoder()
+        let renderer = Renderer(voicebank: try Voicebank(directory: folder), engine: .classic(resampler: Hifisampler(vocoder: vocoder)))
+        var score = Score(notes: (0..<3).map { Note(position: $0 * 960, duration: 960, tone: 60 + $0, lyric: "あ") })
+        let plain = try renderer.render(score).audio
+        let calls = vocoder.received.count
+        #expect(calls == 3)
+        // In the middle of the second note.
+        score[expression] = DrawnCurve([.init(tick: 1300, value: value), .init(tick: 1500, value: value)])
+        let drawn = try renderer.render(score).audio
+        #expect(vocoder.received.count == calls + 1)
+        if expression == .growl {
+            #expect(drawn != plain)
+        } else {
+            #expect(!vocoder.received.dropLast().contains { $0.mel == vocoder.received.last!.mel })
+        }
+    }
+
     @Test func brokenVocoder() {
         let item = item()
         for vocoder in [BrokenVocoder { .init(repeating: 0, count: $0 - 1) }, BrokenVocoder { .init(repeating: .nan, count: $0) }] {
@@ -186,11 +238,23 @@ struct HifisamplerTests {
         for i in 0..<400 {
             let values = [-1e300, -1e9, -5000, -1, 0, 1e-9, 1, 10, 200, 999, 1001, 1e5, 1e9, 1e300]
             func value(_ usual: Double) -> Double { Int.random(in: 0..<3, using: &random) == 0 ? values.randomElement(using: &random)! : usual }
+            func curves(_ i: Int) -> ResamplerItem.Curves {
+                guard i % 3 == 0 else { return .init() }
+                let count = [1, 2, 100][i / 3 % 3]
+                func curve() -> [Float] {
+                    let values: [Float] = [-.infinity, -1e30, -101, -100, 0, 50, 100, 101, 1e30, .infinity, .nan]
+                    let odd = Int.random(in: 0..<4, using: &random) == 0
+                    return Bool.random(using: &random) ? [] : (0..<count).map { _ in
+                        odd ? values.randomElement(using: &random)! : .random(in: -100...100, using: &random)
+                    }
+                }
+                return .init(gender: curve(), tension: curve(), breathiness: curve(), voicing: curve(), growl: curve())
+            }
             let item = item(samples: Array(Self.voice.prefix([0, 1, 127, 128, 255, 256, 1000, 20000, 44100][i % 9])),
                             offset: value(100), consonant: value(100), cutoff: value(-700), length: value(600),
                             bends: .init(repeating: [0, 1, -2_147_483_648, 2_147_483_647].randomElement(using: &random)!, count: [0, 1, 2, 3, 100][i % 5]),
                             bendInterval: [0.3, 5, 1e18].randomElement(using: &random)!, velocity: [0, 100, 200].randomElement(using: &random)!,
-                            tension: i % 4 == 0 ? 100 : 0)
+                            tension: i % 4 == 0 ? 100 : 0, curves: curves(i))
             if let audio = try? resampler.resample(item) {
                 #expect(audio.allSatisfy { $0.isFinite }, "\(item.offset) \(item.consonant) \(item.cutoff) \(item.length) \(item.samples.count)")
             }

@@ -17,6 +17,7 @@ enum LaneKind: Hashable, CaseIterable, Sendable {
         case .curve(.tension): "tension (TENC)"
         case .curve(.breathiness): "breathiness (BREC)"
         case .curve(.voicing): "voicing (VOIC)"
+        case .curve(.growl): "growl (GRWC)"
         }
     }
 }

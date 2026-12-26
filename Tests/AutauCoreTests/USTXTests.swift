@@ -252,6 +252,7 @@ struct USTXTests {
           - {abbr: dyn, xs: [0, 100], ys: [-240, 20]}
           - {abbr: voic, xs: [0, 10], ys: [100, 40]}
           - {abbr: genc, xs: [0, 10], ys: [0, 0]}
+          - {abbr: grwc, xs: [0, 10], ys: [0, 50]}
         """
         let song = try USTX.parse(Data(text.utf8)), score = song.parts[0]
         #expect(song.omissions.isEmpty)
@@ -260,7 +261,8 @@ struct USTXTests {
                                                   PhonemeChange(index: 0, alias: "あ", attackTime: 3, releaseTime: 7)])
         #expect([479, 480, 530, 580, 581].map(score[.dynamics].value) == [0, -240, -110, 20, 0])
         #expect([480, 485, 490, 491].map(score[.voicing].value) == [0, -30, -60, 0])
-        #expect(Set(score.curves.keys) == [.dynamics, .voicing])
+        #expect(Set(score.curves.keys) == [.dynamics, .voicing, .growl])
+        #expect([480, 485, 490, 491].map(score[.growl].value) == [0, 25, 50, 0])
         let read = try JSONDecoder().decode(Score.self, from: JSONEncoder().encode(score))
         #expect(read == score)
     }

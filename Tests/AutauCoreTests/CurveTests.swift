@@ -58,6 +58,17 @@ struct CurveTests {
         #expect(flags.count == curves.count && zip(flags, curves).allSatisfy { abs($0 - $1) < 0.001 })
     }
 
+    @Test(arguments: [Renderer.Engine.worldlineR, .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8))), .classic(wavtool: .simple)])
+    func growlIsNotForThem(_ engine: Renderer.Engine) throws {
+        var score = Score(notes: Self.notes)
+        let renderer = Renderer(voicebank: TestData.voicebank, engine: engine)
+        let plain = try #require(renderer.phrases(of: score).phrases.first)
+        score[.growl] = DrawnCurve([.init(tick: 0, value: 80), .init(tick: 4000, value: 80)])
+        let growled = try #require(renderer.phrases(of: score).phrases.first)
+        #expect(growled.sound == plain.sound && growled.curves == nil)
+        #expect(growled.segments.map(\.classic) == plain.segments.map(\.classic))
+    }
+
     @Test func volumeFollowsVibrato() throws {
         var score = Score(notes: [Note(position: 480, duration: 960, tone: 57, lyric: "あ", vibrato: Vibrato(length: 50, period: 200, depth: 5))])
         let plain = try render(score)

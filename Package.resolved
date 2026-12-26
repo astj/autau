@@ -1,12 +1,12 @@
 {
-  "originHash" : "fe8678c1ecbdf6ff1a0ff06e1c34018beb8fcb28386073761d9b4815aac9d59a",
+  "originHash" : "d326bb61019cb50378d2fa694f4ae845799b112bab6b754f4df83f10e3f30ec6",
   "pins" : [
     {
       "identity" : "ou-classic-kit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/astj/ou-classic-kit",
       "state" : {
-        "revision" : "0b4115f841e561389927b940fe7b46467e2b9075"
+        "revision" : "bec7293ec1220811c8cd7474d5276ff85512a0f6"
       }
     },
     {

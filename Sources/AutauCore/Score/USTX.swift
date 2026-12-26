@@ -93,7 +93,7 @@ enum USTX {
     ]
 
     private static let curves: [String: CurveExpression] = [
-        "dyn": .dynamics, "genc": .gender, "tenc": .tension, "brec": .breathiness, "voic": .voicing,
+        "dyn": .dynamics, "genc": .gender, "tenc": .tension, "brec": .breathiness, "voic": .voicing, "grwc": .growl,
     ]
 
     private static func color(_ index: Int, of colors: [String], omissions: inout Set<SongFile.Omission>) -> String? {
