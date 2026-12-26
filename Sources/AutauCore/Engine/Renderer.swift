@@ -10,7 +10,7 @@ public struct RenderedPhrase: Sendable {
 /// Renders phrases with one voicebank. Safe to use from several threads.
 public final class Renderer: Sendable {
     /// How phrases are made. OpenUtau has the same renderers.
-    public enum Engine: Sendable {
+    public enum Engine: Sendable, Equatable {
         case worldlineR
         /// WORLDLINE-R1.1, which takes the noise of a voice apart from the rest.
         case worldlineR11(HarmonicSeparator)

@@ -76,6 +76,8 @@ public final class Instrument: @unchecked Sendable {
         }
     }
 
+    private func engine(of document: Document) -> Renderer.Engine { engine(for: renderer(of: document)) ?? .worldlineR }
+
     public var document: Document { lock.withLock { documentStorage } }
     public var voicebank: VoicebankState { lock.withLock { voicebankStorage } }
     /// What `restore(keepingUnread:)` could not read, until something is changed.
@@ -185,7 +187,7 @@ public final class Instrument: @unchecked Sendable {
         }
         if reloadsVoicebank || document.voicebankPath != old.voicebankPath {
             loadVoicebank()
-        } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases || renderer(of: document) != renderer(of: old),
+        } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases || engine(of: document) != engine(of: old),
                   case .loaded(let voicebank) = voicebankStorage {
             startRenderer(voicebank)
         }
@@ -222,7 +224,7 @@ public final class Instrument: @unchecked Sendable {
     /// With the lock held.
     private func startRenderer(_ voicebank: Voicebank) {
         let phonemizer: any Phonemizer = documentStorage.usesLyricsAsAliases ? LyricPhonemizer() : JapanesePhonemizer()
-        session.setRenderer(Renderer(voicebank: voicebank, phonemizer: phonemizer, engine: engine(for: renderer(of: documentStorage)) ?? .worldlineR))
+        session.setRenderer(Renderer(voicebank: voicebank, phonemizer: phonemizer, engine: engine(of: documentStorage)))
     }
 
     // MARK: Saving

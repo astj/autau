@@ -161,3 +161,7 @@ public final class HarmonicSeparator: Sendable {
         return samples.indices.map { weight[start + $0] > 1e-11 ? Float(sum[start + $0] / weight[start + $0]) : 0 }
     }
 }
+
+extension HarmonicSeparator: Equatable {
+    public static func == (a: HarmonicSeparator, b: HarmonicSeparator) -> Bool { a === b }
+}

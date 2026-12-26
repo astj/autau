@@ -18,6 +18,8 @@ struct LimitedCacheTests {
         // What is larger than the limit is made each time.
         #expect(value("d", 11) == 11 && value("d", 11) == 11)
         #expect(made == ["a", "b", "c", "b", "d", "d"])
+        // It does not cost the others their place.
+        #expect(value("a", 4) == 4 && value("b", 4) == 4 && made.count == 6)
     }
 
     @Test func threadsWaitForTheFirst() {
