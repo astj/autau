@@ -96,8 +96,31 @@ Logic Pro
 
 - **選び方と名前は OpenUtau のトラックと同じ。** ツールバーのボタンに今のレンダラーの名前（`WORLDLINE-R`、`WORLDLINE-R1.1`）を出し、押すと一覧から選べる。使えるものが 1 つしかない所ではボタンを出さない。初期値は WORLDLINE-R。新しい曲は、直前の曲の選択を引き継ぐ。OpenUtau と違い、変更は「元に戻す」の対象にしない（音源の変更と同じ扱い）。
 - **曲には名前の文字列で保存する**（`Instrument.Document.renderer`、省略可）。以前の曲はそのまま開ける。その場で使えない名前のときは WORLDLINE-R で鳴らして画面で知らせ、保存されている名前は変えない。
-- **方式を足すとき**（次は CLASSIC）は、`Renderer.Engine` と `Instrument.RendererName` に 1 つずつ足し、`Instrument.engine(for:)` でつなぐ。CLASSIC の wavtool（`simple`、`convergence`）は、OpenUtau と同じく CLASSIC のときだけ選べるようにし、`Document` に省略できる項目として足す。
+- **方式を足すとき**は、`Renderer.Engine` と `Instrument.RendererName` に 1 つずつ足し、`Instrument.engine(for:)` でつなぐ。`Phrase.build` には `Engine` をそのまま渡しているので、方式ごとに要る値はそこで足せる。作り直せるものは `LimitedCache` に置く。`DamagedFileTests` の `engines` にも足す。
 - USTX に書かれたレンダラーの指定は、まだ読まない。
+
+### CLASSIC の受け入れ準備
+
+CLASSIC は `feature/classic-renderer` と、その続きの `feature/classic-coalesce`（wavtool の `coalesce` を足したもの）で開発している。終わるまで `main` には入れない。先に試しに合流したものを `classic-intake` ブランチに置き、衝突の解き方と画面をそこで決めた（2026-12-26 時点、`2a83839` まで）。
+
+- **最後の取り込み方**: `classic-intake` に `main` と、完成した CLASSIC のブランチを順に merge し、テストを通してから `main` へ入れる。今ある衝突は解いてあるので、増えた分だけを解けばよい。
+- **CLASSIC の側と `main` で違うところ**は、次のとおり `main` に合わせた。CLASSIC の側で `main` を取り込むときも同じにする。
+  - 音素ごとの合成結果は、`RenderCache` ではなく `LimitedCache` に置く（同じものを 2 つのスレッドで作らない。上限は 32 MB のまま）
+  - `Worldline` は `.r` と `.r11` の値になった。CLASSIC は `.r` で分析と合成をする。`AnalyzedSegment.stretch` は `classic:` を受け取る
+  - `Phrase.build` は描いたピッチ（`score.pitchDeviation`）も足す。CLASSIC もそのピッチで歌う
+  - `Renderer.Engine` は R1.1 の分離器を持つ。同じ分離器のときだけ等しい
+- **画面**: レンダラーの一覧に `CLASSIC` が並び、選ぶと下に「Wavtool」が出る。名前、順番（`convergence`、`coalesce`、`simple`）、初期値（`convergence`）は OpenUtau と同じ。曲には `Document.wavtool` に名前で保存する（省略可）。知らない名前のときは `convergence` で鳴らして画面で知らせ、保存されている名前は変えない。resampler は `worldline` だけなので、選ぶ欄を作っていない。
+- **音符のプロパティ**は、使っているレンダラーが反映するものだけを出す。CLASSIC では MOD と BRE（`B`）が消え、ATK、DEC、TEN（`Mt`）、BREA（`Mb`）、VOI（`Mv`）が増える。
+- **保存の版は 2 に上がる**。TEN などを使った曲を、前の版は読めないため。版 1 の曲はそのまま読める。
+
+確かめたこと（確認済み、Mac と iPad のシミュレータ）:
+
+- `main` と CLASSIC の両方のテストが通る。CLASSIC のテストは、付属の数値（フレーズごとの音量の並び）で本家と比べている。波形そのものの比較は CLASSIC の側が Linux でしたもので、合流後はしていない。
+- 本物の連続音の音源で 16 秒の曲を合成すると、どの wavtool も約 0.65 秒（WORLDLINE-R は 0.62 秒）。音量は WORLDLINE-R より 1.6〜1.9 dB 小さい（RMS）。
+- `Mt`、`Mb`、`Mv`、`g` は説明どおりの向きに音を変え、`B` は何も変えない。
+- iPad の拡張（AUv3）で短い曲を開いたときのメモリは、最大 43 MB。
+
+まだ確かめていないこと: 耳での比較、実機、Logic Pro、拡張で長い曲を開いたときのメモリ。
 
 ## 4. これまでに確かめたこと（確認済み）
 
@@ -378,7 +401,7 @@ CI: `.github/workflows/macos.yml` が macOS でビルドとテストをし、`au
 - 開けなかった状態を v2 でも持っておくか。今はホストにエラーを返すだけで、その後の保存で元のデータが消えるかはホスト次第
 - 6 章の AUv3 の「要実機確認」と、Mac を v3 に替えるかの判断
 - ピッチの直線・S字カーブ・スムーズの各ツール（OpenUtau にある）
-- CLASSIC（ブランチ `feature/classic-renderer`、途中）の取り込みと、USTX のレンダラー指定の読み込み
+- CLASSIC の取り込み（準備は済み。3 章の「CLASSIC の受け入れ準備」）と、USTX のレンダラー指定の読み込み
 - WORLDLINE-R1.1 を実機の iPad と Logic の中で確かめる（10 章）
 - worldline-kit の指し先を `main` に戻す（10 章）
 - 拍子（今はすべて 4/4 として小節線を引く）
