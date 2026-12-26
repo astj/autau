@@ -39,12 +39,12 @@ let package = Package(
             ]
         ),
         .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
-        .target(name: "AutauPlugin", dependencies: ["AutauEditor", "CAppleAudio", "CAudioUnit"]),
+        .target(name: "AutauPlugin", dependencies: ["AutauCore", "AutauEditor", "AutauOnnx", "CAppleAudio", "CAudioUnit"]),
         // The Audio Unit of version 3, for an app extension; see app/. Empty where there is no Mac or iPad.
         .target(name: "CAudioUnitV3", dependencies: ["CRenderKernel"]),
         .target(name: "AutauUnit", dependencies: ["AutauCore", "AutauEditor", "CAudioUnitV3", "CRenderKernel"]),
         .testTarget(name: "AutauUnitTests", dependencies: ["AutauCore", "AutauEditor", "AutauTestKit", "AutauUnit"]),
-        // The network of WORLDLINE-R1.1. Not part of the Audio Units, and ONNX Runtime itself is not included.
+        // The network of WORLDLINE-R1.1. ONNX Runtime itself is not included; whoever uses this brings it along.
         .target(name: "COnnxRuntime", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
         .target(name: "AutauOnnx", dependencies: ["AutauCore", "COnnxRuntime"]),
         .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauOnnx", "AutauTestKit"]),

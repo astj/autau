@@ -66,6 +66,9 @@ public final class EditorModel: ObservableObject {
     public var openScore: ((Score) -> Void)?
     /// What to do about a voicebank that is gone.
     public var voicebankAdvice = ""
+    /// What to do about recordings that WORLDLINE-R1.1 has no memory to separate.
+    public var preparationAdvice = ""
+    private var lastRetry = Date.distantPast
     /// Asks whether the host leaves out where it plays.
     public var isPositionMissing: (() -> Bool)?
     /// Goes up with each song that is opened here.
@@ -127,7 +130,15 @@ public final class EditorModel: ObservableObject {
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
         status.problems = Dictionary(session.problems.map { ($0.noteIndex, $0.kind) }) { first, _ in first }
-        if let error = session.errors.first {
+        let unprepared = session.errors.count { ($0.underlying as? HarmonicSeparator.Failure) == .notEnoughMemory }
+        if unprepared > 0 {
+            status.error = "メモリ不足で歌えないフレーズがあります（\(unprepared)）。\(preparationAdvice)"
+            // They may have been prepared elsewhere since.
+            if session.isFinished, lastRetry.timeIntervalSinceNow < -5 {
+                lastRetry = Date()
+                instrument.session.retry()
+            }
+        } else if let error = session.errors.first {
             status.error = "\(session.errors.count) フレーズの合成に失敗しました: \(error)"
         }
         status.isPlaying = kernel.is_playing

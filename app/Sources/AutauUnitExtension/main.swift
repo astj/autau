@@ -1,5 +1,11 @@
 // The system starts an extension at NSExtensionMain, see Package.swift, which makes the class that Info.plist names.
-// This only sees to it that the class is there.
+// Nothing here runs.
+import AutauCore
 import AutauUnit
+import Foundation
+import Separation
 
-_ = UnitViewController.self
+@objc(AutauUnitViewController)
+final class ExtensionViewController: UnitViewController {
+    override nonisolated class var separator: HarmonicSeparator? { Separation.separator }
+}

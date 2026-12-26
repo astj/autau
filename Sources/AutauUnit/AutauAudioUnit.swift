@@ -1,5 +1,6 @@
 #if canImport(CoreAudioKit)
 import AudioToolbox
+import AutauCore
 import AutauEditor
 import AVFAudio
 import CAudioUnitV3
@@ -24,9 +25,10 @@ public final class AutauAudioUnit: AUAudioUnit, @unchecked Sendable {
 
     private final class Reference: @unchecked Sendable { weak var unit: AutauAudioUnit? }
 
-    public init(componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = [], library: SongLibrary?) throws {
+    public init(componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = [], library: SongLibrary?,
+                separator: HarmonicSeparator? = nil) throws {
         let reference = Reference()
-        let instrument = Instrument { reference.unit?.stateChanged() }
+        let instrument = Instrument(separator: separator) { reference.unit?.stateChanged() }
         self.instrument = instrument
         self.library = library
         renderer = AAVRenderer(kernel: instrument.session.kernel.pointer, owner: instrument, waitUntilFinished: { instrument.waitUntilFinished() })
