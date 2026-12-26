@@ -152,35 +152,6 @@ struct HifisamplerTests {
         }
     }
 
-    @Test func bands() throws {
-        // The band with 1000 Hz, and those that the formants move to.
-        let tone = (0..<8820).map { Float(sin(2 * .pi * 1000 * Double($0) / 44100)) }
-        func loudest(_ shift: Double) -> Int {
-            let bands = MelSpectrogram(keyShift: shift).logarithms(of: tone, frames: 30...30)
-            return bands.indices.max { bands[$0] < bands[$1] }!
-        }
-        #expect(loudest(-12) < loudest(0) && loudest(0) < loudest(12))
-        // At the ends too, there is nothing but the tone.
-        let edges = MelSpectrogram(keyShift: -3).logarithms(of: Array(tone.prefix(300)), frames: 0...1)
-        #expect(edges.count == 256)
-        #expect(edges.allSatisfy { $0.isFinite })
-    }
-
-    @Test(arguments: [2, 3, 16, 100, 1933]) func transform(count: Int) {
-        let values = (0..<count).map { Double($0 * $0 % 17) - 8 }
-        var result = [Double](repeating: 0, count: count / 2 + 1)
-        RealTransform(count: count).magnitudes(of: values, into: &result)
-        for k in result.indices {
-            var (re, im) = (0.0, 0.0)
-            for i in 0..<count {
-                let angle = 2 * Double.pi * Double(i * k % count) / Double(count)
-                re += values[i] * cos(angle)
-                im += values[i] * sin(angle)
-            }
-            #expect(abs(result[k] - (re * re + im * im).squareRoot()) < 1e-3)
-        }
-    }
-
     @Test func voiceSettings() throws {
         let vocoder = SineVocoder()
         let resampler = Hifisampler(vocoder: vocoder, separator: HarmonicSeparator(network: HalfMask()))
@@ -199,23 +170,6 @@ struct HifisamplerTests {
         }
         let split = item(voicing: 50)
         #expect(throws: Hifisampler.Failure.self) { try Hifisampler(vocoder: vocoder).resample(split) }
-    }
-
-    @Test func longNotes() throws {
-        let f0 = (0..<700).map { Float(200 + 30 * sin(Double($0) * 0.3)) }
-        let mel = [Float](repeating: 0, count: 700 * 128)
-        let network = SineVocoder()
-        let whole = try Vocoder(network: network, longestPiece: 700).waveform(mel: mel, f0: f0)
-        #expect(network.received.count == 1)
-        for longest in [50, 256, 699] {
-            let network = SineVocoder()
-            let pieces = try Vocoder(network: network, longestPiece: longest).waveform(mel: mel, f0: f0)
-            let lengths = network.received.map(\.f0.count)
-            #expect(lengths.count > 1 && lengths.max()! <= longest)
-            #expect(pieces.count == whole.count)
-            let difference = zip(whole, pieces).map { abs($0 - $1) }.max()!
-            #expect(difference < 1e-3)
-        }
     }
 
     @Test func brokenVocoder() {
@@ -240,61 +194,6 @@ struct HifisamplerTests {
             if let audio = try? resampler.resample(item) {
                 #expect(audio.allSatisfy { $0.isFinite }, "\(item.offset) \(item.consonant) \(item.cutoff) \(item.length) \(item.samples.count)")
             }
-        }
-    }
-}
-
-/// With the numbers of OpenUtau's own tests.
-struct TensionTests {
-    /// Of ciglet: harmonics 1 to 6.
-    @Test(arguments: [
-        (0.1, 200.0, [2.1462838965559116e-05, 4.1372420853606477e-05, 5.8367378674321058e-05, 7.1443952187086313e-05, 8.0072985547249308e-05, 8.4252064440908548e-05]),
-        (0.3, 900.0, [4.0052117468257678e-05, 6.3365709440774587e-05, 6.4688690360984607e-05, 5.3066633120480138e-05, 4.2405998332871129e-05, 3.6168808541959246e-05]),
-        (1.0, 200.0, [0.00090770573172980281, 0.00058330602970292102, 0.00029960559850256071, 0.00017872080504580573, 0.00013547967936391434, 9.784564604658546e-05]),
-        (2.5, 900.0, [0.00049353258926189642, 6.5468397979630619e-05, 3.725343855019255e-05, 2.3331069011546356e-05, 1.3724089722283215e-05, 7.4064878849257145e-06]),
-        (2.9, 200.0, [0.0021770118084563834, 0.00021096775106708122, 0.00011838993681375577, 7.7456842723368775e-05, 5.0657289590790522e-05, 3.1370662544881337e-05]),
-    ]) func spectrum(rd: Double, f0: Double, expected: [Double]) {
-        let spectrum = LFModel(rd: rd, period: 1 / f0).spectrum(at: (1...6).map { Double($0) * f0 })
-        #expect(zip(spectrum, expected).allSatisfy { abs($0 / $1 - 1) < 1e-9 })
-    }
-
-    @Test(arguments: [(0.3, 220.0), (0.8, 150), (1.5, 300), (2.5, 180)]) func fit(rd: Double, f0: Double) {
-        let shape = GlottalSource.shape(rd: rd, f0: f0, count: Int(8000 / f0))
-        let amplitudes = shape.enumerated().map { 0.3 * $1 * GlottalSource.lipGain(Double($0 + 1) * f0) }
-        #expect(abs(GlottalSource.fit(amplitudes, f0: f0) - rd) < 0.05)
-    }
-
-    @Test(arguments: [220.0, 440]) func harmonics(target: Double) {
-        let shape = GlottalSource.shape(rd: 1, f0: 220, count: 40)
-        let samples = (0..<44100).map { i -> Float in
-            var sum = 0.0
-            for k in shape.indices {
-                let hz = 220 * Double(k + 1)
-                sum += 0.05 * shape[k] * GlottalSource.lipGain(hz) * cos(2 * .pi * hz * Double(i) / 44100)
-            }
-            return Float(sum)
-        }
-        /// Of the middle half.
-        func amplitude(_ samples: [Float], _ hz: Double) -> Double {
-            var (re, im) = (0.0, 0.0)
-            for i in 11025..<33075 {
-                let angle = 2 * .pi * hz * Double(i) / 44100
-                re += Double(samples[i]) * cos(angle)
-                im += Double(samples[i]) * sin(angle)
-            }
-            return hypot(re, im)
-        }
-        func changed(_ tension: Double) -> [Float] {
-            RdTension.apply(to: samples, f0: .init(repeating: 220, count: 175), tension: tension) { _ in target }
-        }
-        #expect(zip(samples, changed(0)).allSatisfy { abs($0 - $1) < 1e-5 })
-        let tense = changed(100)
-        let gains = GlottalSource.gains(rd: 1, tension: 100, f0: target)
-        let harmonics = target == 220 ? [1, 3, 8, 15] : [1, 2, 5]
-        for k in harmonics {
-            let hz = target * Double(k)
-            let ratio: Double = amplitude(tense, hz) / amplitude(samples, hz)
-            #expect(abs(20 * log10(ratio / gains[k - 1])) < 1)
         }
     }
 }

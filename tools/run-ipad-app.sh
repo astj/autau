@@ -38,7 +38,7 @@ if [ -n "${AUTAU_ONNX:-}" ]; then
 fi
 if [ -n "${AUTAU_HIFI:-}" ]; then
     cp Frameworks/vocoder.onnx Frameworks/NOTICE-vocoder.txt "$app/"
-    cp ../Sources/AutauHifi/LICENSE "$app/LICENSE-hifisampler"
+    cp .build/checkouts/ou-classic-kit/Sources/COuHifisampler/LICENSE "$app/LICENSE-hifisampler"
     echo "With Hifisampler: not for commercial use (CC BY-NC-SA 4.0)"
 fi
 bundle "$unit" AutauUnitExtension Unit-Info.plist

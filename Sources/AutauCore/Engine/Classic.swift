@@ -1,5 +1,6 @@
 // Ported from OpenUtau (MIT, Copyright (c) 2014 StAkira): Classic/ResamplerItem.cs,
 // Render/Worldline.cs (Resample), Classic/SharpWavtool.cs (simple), Format/Wave.cs
+import COuWavtool
 import Foundation
 
 /// Additional inputs for a single Classic resample and for its place in the phrase. Keep them in the phrase's sound key.
@@ -12,8 +13,8 @@ struct ClassicItem: Hashable, Sendable {
     let points: [Point]
     let offset: Int
     let skipSamples: Int
-    private let head: PhaseWindow?
-    private let tail: PhaseWindow?
+    /// Where convergence measures the phase of both fades.
+    private var frequencies = [0.0, 0.0]
     let wavtool: Renderer.Wavtool
 
     fileprivate struct Flags: Hashable, Sendable {
@@ -99,12 +100,9 @@ struct ClassicItem: Hashable, Sendable {
                 let tone = pitches[index.clamped(to: 0...(pitches.count - 1))] / 100
                 return min(MusicMath.toneToFrequency(Double(tone)), Phrase.maximumFrequency)
             }
-            let count = Int(segment.stretchedLength * 44100 / 1000)
-            head = PhaseWindow(center: (points[0].x + points[1].x) * 0.5, offset: offset, sampleCount: count, frequencyAt: frequency)
-            tail = PhaseWindow(center: (points[3].x + points[4].x) * 0.5, offset: offset, sampleCount: count, frequencyAt: frequency)
-        } else {
-            head = nil
-            tail = nil
+            var note = Self.note(points, offset: offset, skip: skipSamples, frequencies: frequencies), positions: [Int32] = [0, 0]
+            OuWavtoolFrequencyPositions(&note, Int32(clamping: Int(segment.stretchedLength * 44100 / 1000)), &positions)
+            frequencies = positions.map { frequency(at: Int($0)) }
         }
 
         let frameMs = Worldline.r.frameMs
@@ -198,29 +196,42 @@ struct ClassicItem: Hashable, Sendable {
 
     /// The two tools exchange signed 16-bit PCM in OpenUtau.
     static func quantized(_ samples: [Float]) -> [Float] {
-        samples.map { $0.isFinite ? ($0.clamped(to: -1...1) * 32767).rounded(.towardZero) / 32768 : 0 }
+        var samples = samples
+        OuQuantize(&samples, Int32(samples.count))
+        return samples
     }
 
-    /// Measure phase before applying the envelope.
-    func mix(_ samples: [Float], alignment: inout PhaseAlignment, into output: inout [Float]) {
-        var offset = self.offset
-        if let head, let tail {
-            offset += alignment.shift(head: head, tail: tail, samples: samples, offset: offset)
+    var note: OuWavtoolNote { Self.note(points, offset: offset, skip: skipSamples, frequencies: frequencies) }
+
+    private static func note(_ points: [Point], offset: Int, skip: Int, frequencies: [Double]) -> OuWavtoolNote {
+        func point(_ i: Int) -> OuEnvelopePoint { OuEnvelopePoint(x: points[i].x, y: points[i].y) }
+        return OuWavtoolNote(offset: Int32(clamping: offset), skip: Int32(clamping: skip),
+                             envelope: (point(0), point(1), point(2), point(3), point(4)), frequencies: (frequencies[0], frequencies[1]))
+    }
+}
+
+/// Puts the notes of one phrase together.
+final class WavtoolMixer {
+    private let tool: OpaquePointer
+
+    init(_ wavtool: Renderer.Wavtool) {
+        let kind = switch wavtool {
+        case .simple: OU_WAVTOOL_SIMPLE
+        case .convergence: OU_WAVTOOL_CONVERGENCE
+        case .coalesce: OU_WAVTOOL_COALESCE
         }
-        let end = max(0, offset + samples.count)
-        if end > output.count {
-            output.append(contentsOf: repeatElement(0, count: end - output.count))
-        } else if end < output.count {
-            output.removeLast(output.count - end)
-        }
-        var next = 0
-        for i in samples.indices.dropFirst(max(0, -offset)) {
-            while next < points.count && Float(i) > points[next].x { next += 1 }
-            guard next < points.count else { break }
-            guard next > 0 else { continue }
-            let left = points[next - 1], right = points[next]
-            let gain = left.y + (right.y - left.y) * (Float(i) - left.x) / (right.x - left.x)
-            output[offset + i] += samples[i] * gain
-        }
+        tool = OuWavtoolCreate(kind)
+    }
+
+    deinit { OuWavtoolFree(tool) }
+
+    func add(_ samples: [Float], item: ClassicItem) -> Bool {
+        var note = item.note
+        return OuWavtoolAdd(tool, &note, samples, Int32(samples.count)) == 1
+    }
+
+    func finish() -> [Float] {
+        let count = Int(OuWavtoolFinish(tool))
+        return Array(UnsafeBufferPointer(start: OuWavtoolSamples(tool), count: count))
     }
 }

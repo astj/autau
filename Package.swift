@@ -26,12 +26,14 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
         // The synthesis engine of OpenUtau.
-        .package(url: "https://github.com/astj/worldline-kit", revision: "e6fd8b5073da0efa430d81d2dc4e6ec4f0559a00"),
+        .package(url: "https://github.com/astj/worldline-kit", revision: "059d2e30cf64283274855f9ba12cc97fecb6122a"),
+        // The wavtools of OpenUtau's CLASSIC renderer, and Hifisampler.
+        .package(url: "https://github.com/astj/ou-classic-kit", revision: "9966996442a9893e067513835515f612da741b08"),
     ],
     targets: [
         // What runs on the audio thread.
         .target(name: "CRenderKernel"),
-        .target(name: "AutauCore", dependencies: ["CRenderKernel", .product(name: "CWorldline", package: "worldline-kit"), "Yams"]),
+        .target(name: "AutauCore", dependencies: ["CRenderKernel", .product(name: "COuWavtool", package: "ou-classic-kit"), .product(name: "CSeparation", package: "worldline-kit"), .product(name: "CWorldline", package: "worldline-kit"), "Yams"]),
         // The song being edited, and the window. Builds without a Mac too, except for the views.
         .target(name: "AutauEditor", dependencies: ["AutauCore", "CRenderKernel"]),
         .testTarget(name: "AutauEditorTests", dependencies: ["AutauCore", "AutauEditor"]),
@@ -54,8 +56,8 @@ let package = Package(
         // The network of WORLDLINE-R1.1. ONNX Runtime itself is not included; whoever uses this brings it along.
         .target(name: "COnnxRuntime", linkerSettings: [.linkedLibrary("dl", .when(platforms: [.linux]))]),
         .target(name: "AutauOnnx", dependencies: ["AutauCore", "COnnxRuntime"]),
-        // Another resampler for Classic, ported from Apache licensed code, so that it can be left out.
-        .target(name: "AutauHifi", dependencies: ["AutauCore"], exclude: ["LICENSE"]),
+        // Another resampler for Classic, whose computation is Apache licensed code, so that it can be left out.
+        .target(name: "AutauHifi", dependencies: ["AutauCore", .product(name: "COuHifisampler", package: "ou-classic-kit")]),
         .testTarget(name: "AutauHifiTests", dependencies: ["AutauCore", "AutauHifi", "AutauOnnx", "AutauTestKit"]),
         .executableTarget(name: "autau-cli", dependencies: ["AutauCore", "AutauHifi", "AutauOnnx", "AutauTestKit"]),
         // Makes the voicebank and songs that tests use; none are in the repository.

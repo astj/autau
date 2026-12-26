@@ -66,7 +66,7 @@ Logic Pro
           ├ Phonemizer  歌詞 → 音素（エイリアス）
           ├ Timing      先行発声・オーバーラップ・エンベロープ
           ├ Phrase      ピッチ曲線、フレーズ分割、キャッシュキー
-          ├ Engine      フレーズ合成 → worldline-kit (C/C++)
+          ├ Engine      フレーズ合成 → worldline-kit (C/C++)、CLASSIC の wavtool → ou-classic-kit (C++)
           └ Playback    差分合成とキャッシュ、カーネルへの受け渡し
   autau-cli                   譜面 + 音源 → wav（開発・回帰テスト用）
   AutauOnnx                   R1.1 の分離モデルと Hifisampler のボコーダーを ONNX Runtime で動かす。アプリ、プラグイン、CLI、テストが使う
@@ -90,6 +90,8 @@ Logic Pro
 | フレーズ合成 | `Render/Worldline.cs` の `PhraseSynthV2` | 以前の C++ から C# に移っているので Swift 化が必要 |
 | 分析・合成 | `cpp/worldline`, WORLD, libpyin | そのまま使う |
 | 音素化 | `OpenUtau.Plugin.Builtin/JapanesePresampPhonemizer.cs`, `Classic/Presamp.cs` | 連続音・CVVC の専用版は本家でも旧版扱いなので使わない |
+
+CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は C++ のパッケージ [ou-classic-kit](https://github.com/astj/ou-classic-kit) に、分離モデルの前後の計算は worldline-kit の `CSeparation` にある。Swift はネットワークを動かし、メモリを見るところを受け持つ。差し替える前の Swift と同じ結果になる（確認済み、Linux）。Mac と iPad での組み立ては要実機確認。
 
 合成方式は **WORLDLINE-R（1.0）** から始めた。R1.1 と R2 は音質面の後継だが、ONNX モデルが必要になる（R1.1 は 10 章）。
 
@@ -125,7 +127,7 @@ Logic Pro
 - OpenUtau の `Worldline.Resample` に合わせて g と Mt（`.tension`、−100〜100、既定 0）、Mb（`.breathiness`、−100〜100、既定 0）、Mv（`.voicing`、0〜100、既定 100）を使う。UST の曲全体と音符ごとの `Flags` に対応し、音符の指定を優先する。B（`.breath`）とモジュレーションはこの resampler では使わない。
 - Classic は音素の合成結果を Renderer ごとに保持する。波形とピッチ列の合計で 32 MiB を上限とし、最後に使った時点が古いものから捨てる。キーは原音ファイル、切り出しと伸縮の条件、音量と正規化、声質、合成フレームごとのピッチ。配置・エンベロープ・位相補正は波形を取り出してから適用する。編集中は同じ Renderer を使うと、フレーズ内で変更の影響を受けた音素だけ再合成する。
 - `SharpWavtool(false)` に合わせ、16 bit PCM への変換をメモリ上で行ってから、5 点のエンベロープを適用して重ねる。`convergence`（`SharpWavtool(true)`）では、エンベロープをかける前にフェード部分の基本周波数付近の位相を調べ、隣り合う音素が揃うように配置をずらす。周期を確認できない部分では補正を見送る。外部プロセスや中間ファイルは不要。
-- `coalesce`（`SharpWavtoolCoalesce`）では、重なり部分の周期性を調べ、エンベロープの時刻を固定したまま後続の波形の読み出し位置をずらす。両側が有声で、直前のフェードと重ならない 256 サンプル以上の立ち上がりでは、36 個のメル帯域のスペクトル包絡を対数領域で補間する。512 点 FFT と 128 サンプル間隔の Hann 窓で各波形の位相とエネルギーを保つ。FFT は Linux と Apple で共通の Swift 実装とし、定数表だけを共有する。クロスフェード中は波形の相関に応じて音量を補正し、フレーズの合成後に振幅 0.95 を超えるピークを滑らかに抑える。
+- `coalesce`（`SharpWavtoolCoalesce`）では、重なり部分の周期性を調べ、エンベロープの時刻を固定したまま後続の波形の読み出し位置をずらす。両側が有声で、直前のフェードと重ならない 256 サンプル以上の立ち上がりでは、36 個のメル帯域のスペクトル包絡を対数領域で補間する。512 点 FFT と 128 サンプル間隔の Hann 窓で各波形の位相とエネルギーを保つ。FFT は ou-classic-kit の C++ の実装で、Linux と Apple で共通。クロスフェード中は波形の相関に応じて音量を補正し、フレーズの合成後に振幅 0.95 を超えるピークを滑らかに抑える。
 
 ## 4. これまでに確かめたこと（確認済み）
 
@@ -216,6 +218,7 @@ Linux、Swift 6.4.4、OpenUtau `edd6c4a`。AutauTestKit の人工音源で、固
 ## 5. 分かっている落とし穴
 
 - **`spline.h` は GPL v2+。** worldline の tension 計算（`model/effects.cpp`）1 か所だけで使われている。worldline-kit で自前の実装に置き換えた。エンジンを更新するときも、このファイルを持ち込まない。
+- **WORLD の雑音の書き込みは FFT の長さまで。** 約 22 Hz の音が続いて無声のフレームに接すると、パルスの間隔が FFT より長くなり、元のままではメモリの外に書く。worldline-kit の `GetNoiseSpectrum` で制限した（確認済み。ほかの音は変わらない）。
 - **WORLD の乱数の状態は `thread_local`。** フレーズを並列に合成し、毎回同じ音にするため、worldline-kit でそうしている。エンジンを更新するときも保つ。
 - **丸めの違い。** .NET の `Math.Round` は既定で偶数丸め、Swift の `rounded()` は四捨五入。`.toNearestOrEven` を使う。
 - **ファイル名の NFC/NFD。** oto.ini の表記と実ファイル名の正規化が食い違うことがある。本家も個別に対処している。
@@ -413,7 +416,6 @@ CI: `.github/workflows/macos.yml` が macOS でビルドとテストをし、`au
 - USTX のレンダラー、resampler、wavtool の指定の読み込み
 - CLASSIC と Hifisampler を本物の音源で聴き比べ、実機の iPad と Logic の中で確かめる（3 章、11 章）
 - WORLDLINE-R1.1 を実機の iPad と Logic の中で確かめる（10 章）
-- worldline-kit の指し先を `main` に戻す（10 章）
 - 拍子（今はすべて 4/4 として小節線を引く）
 - 合成結果のディスク保存（今はプロジェクトを開くたびに合成し直す）。本物の音源で待ち時間が気になるなら優先する
 - 4 章の「M1 の時点で反映していないもの」
@@ -424,11 +426,11 @@ iPad アプリ、AUv3 の拡張、Mac の v2 の部品、`autau-cli` で使え�
 
 **R との違い**: 音源のファイルを丸ごと、ニューラルネット（`hnsep_240512`）で倍音と雑音に分ける。周期成分は倍音側のスペクトルから WORLD で、雑音は途切れない別の雑音として合成する。フレームは 10 ms から約 5 ms（220 サンプル）になる。素材の切り出し、伸縮、つなぎ方、音素化は R と同じ。
 
-合成側の C++（`HnAnalysisF0In`、`WorldSynthesisContinuousNoise`）は worldline-kit にもとからあり、`cworldline.h` に宣言を足した。いま `Package.swift` が指すのは worldline-kit のブランチ `claude/worldline-r11-header`（宣言 2 つだけの差分）で、`main` に入れたら指し直す。
+合成側の C++（`HnAnalysisF0In`、`WorldSynthesisContinuousNoise`）は worldline-kit にもとからあり、`cworldline.h` に宣言を足した。
 
 ### 実装
 
-- **分離は差し替えられる部品。** `AutauCore` は ONNX Runtime を知らない。`SeparationNetwork`（スペクトルを渡すとマスクが返る）だけを決めてあり、前後の STFT は `HarmonicSeparator`（`Hnsep.cs` の移植）がする。`Renderer` に `engine: .worldlineR11(HarmonicSeparator)` を渡せば R1.1、何も渡さなければ R。
+- **分離は差し替えられる部品。** `AutauCore` は ONNX Runtime を知らない。`SeparationNetwork`（スペクトルを渡すとマスクが返る）だけを決めてあり、前後の STFT と区切り方は worldline-kit の `CSeparation`（`Hnsep.cs` の移植）にあり、`HarmonicSeparator` がそれを呼ぶ。`Renderer` に `engine: .worldlineR11(HarmonicSeparator)` を渡せば R1.1、何も渡さなければ R。
 - **R と R1.1 は同じコードを通る。** `Worldline` は方式ごとの値（`.r`、`.r11`）になり、フレームの長さと、倍音側のスペクトルを持つかどうかを知っている。切り出し、伸縮、つなぎ、`g` / `B` / `Mod` は 1 か所だけにある。R の出力は、テスト用の 29 曲で変更前と 1 バイトも違わない。
 - **`AutauOnnx`** が ONNX Runtime を呼ぶ（`COnnxRuntime` は C の API の薄い包み）。CLI とテストでは共有ライブラリの場所を渡されて読み込み、静的にリンクする iPad アプリ（`app/Sources/COnnxLinked`）では `OrtGetApiBase` の戻り値を受け取る。C の関数ポインタのまま渡すと、Xcode 27.3 の Swift コンパイラが落ちる。Mac の部品は、バンドルの `Contents/Frameworks` に入れた共有ライブラリを、最初に分離が要るときに読み込む。
 - **雑音の種**は `Phrase.seed`。歌詞のエイリアス、位置、長さ、ピッチから作る固定のハッシュで、開き直しても、フレーズを動かしても同じ音になる。本家の `phrase.hash` とは値が違うので、雑音の波形も違う。比較のときだけ本家の種を渡す。
@@ -564,7 +566,7 @@ Classic の resampler の 1 つ。素材を音の高さと長さに合わせて�
 
 | もの | ライセンス | 置き場所 |
 |---|---|---|
-| 移植したコード | Apache 2.0 | `Sources/AutauHifi`（`LICENSE` も同じ場所）。`AutauCore` は依存しない |
+| 移植したコード | Apache 2.0 | ou-classic-kit の `COuHifisampler`（`LICENSE` も同じ場所）。このリポジトリの `AutauHifi` はそれを呼ぶだけで、Apache のコードを持たないが、リンクする。`AutauCore` は依存しない |
 | ボコーダーのモデル | CC BY-NC-SA 4.0 | リポジトリに入れない。`tools/fetch-hifisampler.sh` で取得する |
 | ONNX Runtime、分離モデル | MIT | リポジトリに入れない（10 章） |
 
@@ -580,6 +582,7 @@ Classic の resampler の 1 つ。素材を音の高さと長さに合わせて�
 
 ### 実装
 
+- **計算は ou-classic-kit の `COuHifisampler`。** `AutauHifi` は、分離とボコーダーを動かし、メモリが足りるかを見る。
 - **resampler は差し替えられる部品。** `AutauCore` の `Resampler` は、音素 1 つ分の材料（`ResamplerItem`）を受け取り、44.1 kHz の波形を返すだけ。R1.1 の分離器と同じく、同じ物のときだけ等しいとみなす。f0 と分離結果は、resampler が求めたときにだけ計算し、`Renderer` が使い回す。
 - **ボコーダーも差し替えられる部品。** `VocoderNetwork` は、メルと f0 を渡すと波形が返る。ONNX Runtime で動かすのは `AutauOnnx` の `OnnxVocoder`。分離も含めて、同時に動かすのは 1 つだけ（10 章の「メモリ」）。
 - 結果のキャッシュ、16 bit 化、wavtool は worldline と共通。

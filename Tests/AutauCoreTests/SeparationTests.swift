@@ -45,25 +45,6 @@ struct SeparationTests {
 
     private func difference(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).map { abs($0 - $1) }.max() ?? 0 }
 
-    @Test func transform() {
-        let transform = FourierTransform(count: 16)
-        let real = (0..<16).map { Double($0 * $0 % 7) }, imaginary = (0..<16).map { Double($0 * 5 % 11) }
-        var (re, im) = (real, imaginary)
-        transform.forward(&re, &im)
-        for k in 0..<16 {
-            var sum = (0.0, 0.0)
-            for i in 0..<16 {
-                let angle: Double = 2 * .pi * Double(i * k) / 16
-                let (c, s) = (cos(angle), sin(angle))
-                sum.0 += real[i] * c + imaginary[i] * s
-                sum.1 += imaginary[i] * c - real[i] * s
-            }
-            #expect(abs(re[k] - sum.0) < 1e-9 && abs(im[k] - sum.1) < 1e-9)
-        }
-        transform.inverse(&re, &im)
-        #expect(zip(re + im, real + imaginary).allSatisfy { abs($0 - $1) < 1e-12 })
-    }
-
     /// Around where another frame, another step of the network and another piece begin.
     @Test(arguments: [0, 1, 511, 512, 513, 15871, 15872, 15873, 16384, 278_015, 278_016, 278_017, 300_000, 400_000])
     func lengthStays(count: Int) throws {

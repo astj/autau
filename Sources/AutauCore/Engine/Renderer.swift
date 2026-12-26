@@ -104,9 +104,7 @@ public final class Renderer: Sendable {
             let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
             samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
         case let .classic(resampler, wavtool):
-            var output: [Float] = []
-            var alignment = PhaseAlignment()
-            var coalesce = Coalesce()
+            let mixer = WavtoolMixer(wavtool)
             for segment in phrase.segments {
                 guard let item = segment.classic, item.wavtool == wavtool, item.isForWorldline == (resampler == nil) else {
                     throw Failure.incompatiblePhrase
@@ -115,14 +113,9 @@ public final class Renderer: Sendable {
                 let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.stride }) {
                     try withSource(segment) { try resample(item, of: segment, source: $0, with: resampler) }
                 }
-                if wavtool == .coalesce {
-                    coalesce.mix(audio, item: item, into: &output)
-                } else {
-                    item.mix(audio, alignment: &alignment, into: &output)
-                }
+                guard mixer.add(audio, item: item) else { throw Failure.incompatiblePhrase }
             }
-            if wavtool == .coalesce { Coalesce.softClip(&output) }
-            samples = output
+            samples = mixer.finish()
         }
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
     }
