@@ -7,15 +7,15 @@ import SwiftUI
 
 /// Makes the Audio Unit, and shows the editor for it. The extension names a subclass as its principal class.
 open class UnitViewController: AUViewController, AUAudioUnitFactory {
-    /// What WORLDLINE-R1.1 needs.
-    open nonisolated class var separator: HarmonicSeparator? { nil }
+    /// What some renderers need.
+    open nonisolated class var networks: Instrument.Networks { .init() }
 
     private var unit: AutauAudioUnit?
     private var isShown = false
 
     /// Hosts call this on any thread, before or after the view is there.
     public nonisolated func createAudioUnit(with description: AudioComponentDescription) throws -> AUAudioUnit {
-        let unit = try AutauAudioUnit(componentDescription: description, library: SharedLibrary()?.library, separator: Self.separator)
+        let unit = try AutauAudioUnit(componentDescription: description, library: SharedLibrary()?.library, networks: Self.networks)
         DispatchQueue.main.async {
             self.unit = unit
             self.show()

@@ -1,6 +1,6 @@
 import AutauCore
 import AutauEditor
-import Separation
+import Networks
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -84,7 +84,7 @@ struct VoicebankList: View {
                     Button { workspace.installTestVoicebank() } label: { Label("テスト音源を作る", systemImage: "waveform.badge.plus") }
                 } footer: {
                     Text("zip ファイルか、oto.ini のあるフォルダを選びます。"
-                        + (Separation.separator == nil ? "" : "音源を長押しすると、WORLDLINE-R1.1 で使う音をまとめて準備できます。"))
+                        + (BundledNetworks.all.separator == nil ? "" : "音源を長押しすると、WORLDLINE-R1.1 で使う音をまとめて準備できます。" + (BundledNetworks.all.hifisampler == nil ? "" : "hifisampler で tension などを変えた音にも使われます。")))
                 }
                 .disabled(workspace.activity != nil)
                 if let activity = workspace.activity {
@@ -135,7 +135,7 @@ struct VoicebankList: View {
     }
 
     @ViewBuilder private func preparation(of voicebank: SongLibrary.Item) -> some View {
-        if Separation.separator != nil {
+        if BundledNetworks.all.separator != nil {
             Button { workspace.prepare(voicebank.url) } label: { Label("WORLDLINE-R1.1 の準備", systemImage: "hourglass") }
                 .disabled(workspace.activity != nil)
         }

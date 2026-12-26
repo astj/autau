@@ -94,6 +94,21 @@ struct HifisamplerTests {
         #expect(abs(f0[10] - 261.63) < 0.01 && abs(f0[45] - 523.25) < 0.01)
     }
 
+    @Test func littleMemory() throws {
+        let long = item(length: 2000, bends: .init(repeating: 0, count: 500))
+        func pieces(_ bytes: Int?) throws -> [Int] {
+            let vocoder = SineVocoder()
+            _ = try Hifisampler(vocoder: vocoder, availableMemory: { bytes }).resample(long)
+            return vocoder.received.map(\.f0.count)
+        }
+        let whole = try pieces(nil)
+        #expect(whole.count == 1)
+        #expect(try pieces(1 << 30) == whole)
+        let short = try pieces(Vocoder.memory(forFrames: 64))
+        #expect(short.count > 1 && short.allSatisfy { $0 <= 64 })
+        #expect(throws: ResamplerOutOfMemory.self) { try pieces(100 << 20) }
+    }
+
     @Test func bands() throws {
         // The band with 1000 Hz, and those that the formants move to.
         let tone = (0..<8820).map { Float(sin(2 * .pi * 1000 * Double($0) / 44100)) }

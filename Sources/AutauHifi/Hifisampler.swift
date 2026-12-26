@@ -36,14 +36,18 @@ public final class Hifisampler: Resampler {
     let separator: HarmonicSeparator?
     private let addsNoise: Bool
 
-    /// - Parameter separator: for notes with `Mt`, or `Mb` and `Mv` that do not match. They fail without one.
-    public convenience init(vocoder: any VocoderNetwork, separator: HarmonicSeparator? = nil) {
-        self.init(vocoder: vocoder, separator: separator, addsNoise: true)
+    /// - Parameters:
+    ///   - separator: for notes with `Mt`, or `Mb` and `Mv` that do not match. They fail without one.
+    ///   - availableMemory: how many bytes the process may still use; nil without a limit.
+    public convenience init(vocoder: any VocoderNetwork, separator: HarmonicSeparator? = nil,
+                            availableMemory: @escaping @Sendable () -> Int? = ProcessMemory.available) {
+        self.init(vocoder: vocoder, separator: separator, addsNoise: true, availableMemory: availableMemory)
     }
 
     /// - Parameter addsNoise: false to compare with OpenUtau, which has other noise each time.
-    init(vocoder: any VocoderNetwork, separator: HarmonicSeparator?, addsNoise: Bool, longestPiece: Int = Vocoder.longestPiece) {
-        self.vocoder = Vocoder(network: vocoder, longestPiece: longestPiece)
+    init(vocoder: any VocoderNetwork, separator: HarmonicSeparator?, addsNoise: Bool, longestPiece: Int = Vocoder.longestPiece,
+         availableMemory: @escaping @Sendable () -> Int? = { nil }) {
+        self.vocoder = Vocoder(network: vocoder, longestPiece: longestPiece, availableMemory: availableMemory)
         self.separator = separator
         self.addsNoise = addsNoise
     }
@@ -103,7 +107,8 @@ public final class Hifisampler: Resampler {
             return noiseGain == 1 ? item.samples : item.samples.map { Float(Double($0) * noiseGain) }
         }
         guard let separator else { throw Failure.noSeparator }
-        let harmonic = try item.harmonic(by: separator)
+        // Either of the networks takes a lot of memory.
+        let harmonic = try vocoder.whileIdle { try item.harmonic(by: separator) }
         var voiced = harmonic.map { Float(Double($0) * voicing) }
         if item.tension != 0 {
             let pitch = timing.sourceTones(NotePitch.bent(item), tone: Double(item.tone), interval: item.bendInterval / 1000, times: times)

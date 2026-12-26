@@ -1,5 +1,10 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+/// Whether the plugin gets Hifisampler, whose vocoder is not for commercial use. tools/build-component.sh says so when the
+/// vocoder was fetched.
+let hasHifi = ProcessInfo.processInfo.environment["AUTAU_HIFI"] != nil
 
 let package = Package(
     name: "autau",
@@ -16,6 +21,7 @@ let package = Package(
         .library(name: "CRenderKernel", targets: ["CRenderKernel"]),
         .library(name: "AutauUnit", targets: ["AutauUnit"]),
         .library(name: "AutauOnnx", targets: ["AutauOnnx"]),
+        .library(name: "AutauHifi", targets: ["AutauHifi"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
@@ -39,7 +45,8 @@ let package = Package(
             ]
         ),
         .target(name: "CAudioUnit", dependencies: ["CAppleAudio", "CRenderKernel"]),
-        .target(name: "AutauPlugin", dependencies: ["AutauCore", "AutauEditor", "AutauOnnx", "CAppleAudio", "CAudioUnit"]),
+        .target(name: "AutauPlugin", dependencies: ["AutauCore", "AutauEditor", "AutauOnnx", "CAppleAudio", "CAudioUnit"]
+            + (hasHifi ? ["AutauHifi"] : []), swiftSettings: hasHifi ? [.define("HAS_HIFI")] : []),
         // The Audio Unit of version 3, for an app extension; see app/. Empty where there is no Mac or iPad.
         .target(name: "CAudioUnitV3", dependencies: ["CRenderKernel"]),
         .target(name: "AutauUnit", dependencies: ["AutauCore", "AutauEditor", "CAudioUnitV3", "CRenderKernel"]),

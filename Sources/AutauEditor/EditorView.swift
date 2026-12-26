@@ -139,19 +139,32 @@ public struct EditorView: View {
             .pickerStyle(.inline)
             if model.status.renderer == .classic {
                 // Pickers in menus show neither their name nor the title of a section around them.
+                if model.instrument.resamplers.count > 1 {
+                    Section("Resampler") {
+                        ForEach(model.instrument.resamplers, id: \.self) { resampler in
+                            Toggle(resampler.rawValue, isOn: Binding(get: { model.status.resampler == resampler }, set: { _ in model.setResampler(resampler) }))
+                        }
+                    }
+                }
                 Section("Wavtool") {
                     ForEach(Renderer.Wavtool.allCases, id: \.self) { wavtool in
                         Toggle(wavtool.rawValue, isOn: Binding(get: { model.status.wavtool == wavtool }, set: { _ in model.setWavtool(wavtool) }))
                     }
                 }
             }
-            ForEach(model.instrument.renderers.compactMap(\.explanation), id: \.self) { Text($0) }
+            ForEach(explanations, id: \.self) { Text($0) }
         } label: {
             // The names differ at their ends.
             Label(model.status.renderer.rawValue, systemImage: "gearshape").lineLimit(1).truncationMode(.head)
         }
         .accessibilityLabel("レンダラー: \(model.status.renderer.rawValue)")
         .help("レンダラー（合成方法）を選びます。")
+    }
+
+    /// For what the names do not tell.
+    private var explanations: [String] {
+        (model.instrument.renderers.contains(.worldlineR11) ? ["R1.1 は、初めて使う音の準備に時間がかかります。"] : [])
+            + (model.status.renderer == .classic && model.instrument.resamplers.contains(.hifisampler) ? ["hifisampler は、合成に時間がかかります。"] : [])
     }
 
     /// Not while text is typed, where these keys are for the text.
@@ -222,6 +235,9 @@ public struct EditorView: View {
             if let missing = model.status.missingRenderer {
                 Text("\(missing) はここでは使えないため、\(model.status.renderer.rawValue) で鳴らします。").foregroundColor(.orange)
             }
+            if let missing = model.status.missingResampler {
+                Text("Resampler の \(missing) はここでは使えないため、\(model.status.resampler.rawValue) で鳴らします。").foregroundColor(.orange)
+            }
             if let missing = model.status.missingWavtool {
                 Text("Wavtool の \(missing) はここでは使えないため、\(model.status.wavtool.rawValue) で鳴らします。").foregroundColor(.orange)
             }
@@ -247,16 +263,6 @@ public struct EditorView: View {
         guard seconds.isFinite, abs(seconds) < 1e6 else { return "–" }
         let tenths = Int((abs(seconds) * 10).rounded(.down))
         return String(format: "%@%d:%02d.%d", seconds <= -0.1 ? "-" : "", tenths / 600, tenths / 10 % 60, tenths % 10)
-    }
-}
-
-private extension Instrument.RendererName {
-    /// For what the name does not tell.
-    var explanation: String? {
-        switch self {
-        case .worldlineR, .classic: nil
-        case .worldlineR11: "R1.1 は、初めて使う音の準備に時間がかかります。"
-        }
     }
 }
 

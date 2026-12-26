@@ -3,7 +3,7 @@ import AutauEditor
 import AutauTestKit
 import Combine
 import Foundation
-import Separation
+import Networks
 import UIKit
 
 /// The song that is open and where it is kept. Changes are saved as they are made.
@@ -33,7 +33,7 @@ final class Workspace: ObservableObject {
     /// The file of the song; nil for a sample, which is not kept.
     @Published private(set) var current: URL?
 
-    private let instrument = Instrument(separator: Separation.separator)
+    private let instrument = Instrument(networks: BundledNetworks.all)
     /// For the Audio Unit.
     private let shared = SharedLibrary()
     private var saved: Instrument.Document?
@@ -237,7 +237,7 @@ final class Workspace: ObservableObject {
     /// Separates all recordings of a voicebank for WORLDLINE-R1.1, so that nobody has to wait for them later, and the
     /// Audio Unit does not need the memory.
     func prepare(_ url: URL) {
-        guard let separator = Separation.separator, activity == nil else { return }
+        guard let separator = BundledNetworks.all.separator, activity == nil else { return }
         let title = "WORLDLINE-R1.1 の準備をしています…"
         activity = title
         preparation = Task {

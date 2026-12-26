@@ -229,7 +229,7 @@ struct PluginTests {
     }
 
     @Test func renderersCanBeChosen() throws {
-        let instrument = Instrument(separator: HarmonicSeparator(network: EvenNetwork())), plain = Instrument()
+        let instrument = Instrument(networks: .init(separator: HarmonicSeparator(network: EvenNetwork()))), plain = Instrument()
         #expect(instrument.renderers == [.worldlineR, .worldlineR11, .classic] && plain.renderers == [.worldlineR, .classic])
         for instrument in [instrument, plain] {
             instrument.setScore(Sample.score)
@@ -294,6 +294,42 @@ struct PluginTests {
         document.wavtool = "moresampler"
         instrument.open(document)
         #expect(instrument.wavtool == .convergence && instrument.document.wavtool == "moresampler" && audio() == convergence)
+    }
+
+    /// A tone for each note.
+    private final class Tone: Resampler {
+        func resample(_ item: ResamplerItem) -> [Float] {
+            (0..<Int(item.length * 44.1)).map { 0.3 * sin(Float($0) * 0.05) }
+        }
+    }
+
+    @Test func resamplersCanBeChosen() throws {
+        let instrument = Instrument(networks: .init(hifisampler: Tone())), plain = Instrument()
+        #expect(instrument.resamplers == [.worldline, .hifisampler] && plain.resamplers == [.worldline])
+        for instrument in [instrument, plain] {
+            instrument.setScore(Sample.score)
+            instrument.setVoicebank(path: Sample.voicebank.path)
+        }
+        func audio(_ instrument: Instrument) -> [Float] {
+            instrument.waitUntilFinished()
+            return instrument.session.mixdown().audio.samples
+        }
+        // Not in use yet.
+        instrument.setResampler(.hifisampler)
+        #expect(audio(instrument) == Sample.audio)
+        instrument.setRenderer(.classic)
+        let tones = audio(instrument)
+        let state = try instrument.savedState()
+        instrument.setResampler(.worldline)
+        let worldline = audio(instrument)
+        #expect(Set([Sample.audio, tones, worldline]).count == 3)
+
+        // Where there is none, the song still plays and stays as it is.
+        try plain.restore(state)
+        #expect(plain.renderer == .classic && plain.resampler == .worldline && audio(plain) == worldline)
+        #expect(plain.document.resampler == "hifisampler")
+        try instrument.restore(state)
+        #expect(audio(instrument) == tones)
     }
 
     @Test func readsVersion1() throws {

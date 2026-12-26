@@ -3,7 +3,8 @@
 #   tools/run-ipad-app.sh                        builds to app/.build/autau.app
 #   tools/run-ipad-app.sh <UDID> [arguments…]    also installs and starts it there, e.g. with -song plain
 #   tools/run-ipad-app.sh --host <UDID>          installs the app, and starts a small host with the Audio Unit in it
-# WORLDLINE-R1.1 is in it when tools/fetch-hnsep.sh was run before.
+# WORLDLINE-R1.1 is in it when tools/fetch-hnsep.sh was run before, and Hifisampler with tools/fetch-hifisampler.sh. What
+# has Hifisampler is not for commercial use, because of its vocoder; AUTAU_HIFI=no leaves it out.
 set -euo pipefail
 cd "$(dirname "$0")/../app"
 
@@ -15,6 +16,7 @@ fi
 
 unset AUTAU_ONNX
 if [ -d Frameworks/onnxruntime.xcframework ] && [ -f Frameworks/model.onnx ]; then export AUTAU_ONNX=1; fi
+if [ "${AUTAU_HIFI:-}" != no ] && [ -n "${AUTAU_ONNX:-}" ] && [ -f Frameworks/vocoder.onnx ]; then export AUTAU_HIFI=1; else unset AUTAU_HIFI; fi
 
 options=(-c release --triple arm64-apple-ios16.0-simulator --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)")
 binaries="$(swift build "${options[@]}" --show-bin-path)"
@@ -33,6 +35,11 @@ unit="$app/PlugIns/AutauUnitExtension.appex"
 bundle "$app" AutauApp Info.plist
 if [ -n "${AUTAU_ONNX:-}" ]; then
     cp Frameworks/model.onnx Frameworks/LICENSE-* Frameworks/ThirdPartyNotices-onnxruntime.txt "$app/"
+fi
+if [ -n "${AUTAU_HIFI:-}" ]; then
+    cp Frameworks/vocoder.onnx Frameworks/NOTICE-vocoder.txt "$app/"
+    cp ../Sources/AutauHifi/LICENSE "$app/LICENSE-hifisampler"
+    echo "With Hifisampler: not for commercial use (CC BY-NC-SA 4.0)"
 fi
 bundle "$unit" AutauUnitExtension Unit-Info.plist
 codesign --force --sign - "$unit"

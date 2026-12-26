@@ -3,24 +3,44 @@ import Foundation
 
 /// Gives the network of a vocoder notes of any length, one at a time.
 final class Vocoder: Sendable {
-    /// 3 s, for which it takes some 200 MB. OpenUtau always gives it whole notes, and so does this with the usual ones.
+    /// 3 s, for which it takes some 260 MB. OpenUtau always gives it whole notes, and so does this with the usual ones.
     static let longestPiece = 256
+    /// Where there is not enough memory for the usual pieces.
+    static let shortPiece = 64
     /// Frames that a piece has besides its own, on both sides.
     static let context = 16
 
     private let network: any VocoderNetwork
     private let longestPiece: Int
     private let lock = NSLock()
+    private let availableMemory: @Sendable () -> Int?
 
-    /// - Parameter longestPiece: how many frames to give the network at a time; longer notes are split.
-    init(network: any VocoderNetwork, longestPiece: Int = longestPiece) {
+    /// - Parameters:
+    ///   - longestPiece: how many frames to give the network at a time; longer notes are split.
+    ///   - availableMemory: how many bytes the process may still use; nil without a limit.
+    init(network: any VocoderNetwork, longestPiece: Int = longestPiece, availableMemory: @escaping @Sendable () -> Int? = { nil }) {
         precondition(longestPiece > 2 * Self.context)
         self.network = network
         self.longestPiece = longestPiece
+        self.availableMemory = availableMemory
     }
+
+    /// What the network takes, with its weights and something to spare for the rest of the program.
+    static func memory(forFrames frames: Int) -> Int { (130 << 20) + frames * (1100 << 10) }
+
+    /// Does something else that takes a lot of memory, and keeps the network from running meanwhile.
+    func whileIdle<T>(_ body: () throws -> T) rethrows -> T { try lock.withLock(body) }
 
     /// `Hifisampler.hopSize` samples for each frame.
     func waveform(mel: [Float], f0: [Float]) throws -> [Float] {
+        do {
+            return try waveform(mel: mel, f0: f0, longestPiece: longestPiece)
+        } catch is ResamplerOutOfMemory where min(f0.count, longestPiece) > Self.shortPiece {
+            return try waveform(mel: mel, f0: f0, longestPiece: Self.shortPiece)
+        }
+    }
+
+    private func waveform(mel: [Float], f0: [Float], longestPiece: Int) throws -> [Float] {
         guard f0.count > longestPiece else { return try run(mel: mel, f0: f0) }
         let (hop, bands) = (Hifisampler.hopSize, MelSpectrogram.bands)
         // The network makes the waveform from a sine, which starts anew in each piece. These are the periods it has gone
@@ -63,7 +83,10 @@ final class Vocoder: Sendable {
     }
 
     private func run(mel: [Float], f0: [Float]) throws -> [Float] {
-        let audio = try lock.withLock { try network.waveform(mel: mel, f0: f0) }
+        let audio = try lock.withLock {
+            guard availableMemory().map({ $0 >= Self.memory(forFrames: f0.count) }) ?? true else { throw ResamplerOutOfMemory() }
+            return try network.waveform(mel: mel, f0: f0)
+        }
         guard audio.count == f0.count * Hifisampler.hopSize, audio.allSatisfy(\.isFinite) else { throw Hifisampler.Failure.badWaveform }
         return audio
     }

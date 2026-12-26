@@ -9,6 +9,11 @@ public protocol Resampler: AnyObject, Sendable {
     func resample(_ item: ResamplerItem) throws -> [Float]
 }
 
+/// The process would be stopped for what a resampler takes.
+public struct ResamplerOutOfMemory: Error {
+    public init() {}
+}
+
 /// Runs the network of a vocoder, pc-nsf-hifigan with 128 bands and 512 samples for a frame. Whoever has a way to run it
 /// brings it along; there is none in here.
 public protocol VocoderNetwork: Sendable {

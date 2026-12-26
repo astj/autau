@@ -13,8 +13,9 @@ public final class Instrument: @unchecked Sendable {
         /// The name OpenUtau has for what makes the sound; nil for the usual one. Kept even when there is no such
         /// renderer here, as there may be one where the song is opened next.
         public var renderer: String?
-        /// The name OpenUtau has for what puts the phonemes of CLASSIC together; nil for the usual one. Kept like the
-        /// renderer, also while another renderer is in use.
+        /// The names OpenUtau has for what makes the phonemes of CLASSIC, and for what puts them together; nil for the
+        /// usual ones. Kept like the renderer, also while another renderer is in use.
+        public var resampler: String?
         public var wavtool: String?
         public var score = Score()
         /// Where the host has the start of the song, in quarter notes.
@@ -40,6 +41,26 @@ public final class Instrument: @unchecked Sendable {
         }
     }
 
+    /// What can make the phonemes of CLASSIC, by OpenUtau's names and in its order.
+    public enum ResamplerName: String, CaseIterable, Sendable {
+        case worldline
+        case hifisampler
+
+        public static let usual = worldline
+    }
+
+    /// What some of them need, and not every build has.
+    public struct Networks: Sendable {
+        /// For WORLDLINE-R1.1.
+        public var separator: HarmonicSeparator?
+        public var hifisampler: (any Resampler)?
+
+        public init(separator: HarmonicSeparator? = nil, hifisampler: (any Resampler)? = nil) {
+            self.separator = separator
+            self.hifisampler = hifisampler
+        }
+    }
+
     public enum VoicebankState: Sendable {
         case none
         case loading
@@ -50,7 +71,7 @@ public final class Instrument: @unchecked Sendable {
     public let session = RenderSession()
     private let lock = NSLock()
     private let onChange: (@Sendable () -> Void)?
-    private let separator: HarmonicSeparator?
+    private let networks: Networks
     private var documentStorage = Document()
     private var unreadStorage: UnreadState?
     private var voicebankStorage = VoicebankState.none
@@ -64,38 +85,39 @@ public final class Instrument: @unchecked Sendable {
     private var loadNumber = 0
 
     /// - Parameters:
-    ///   - separator: what WORLDLINE-R1.1 needs; without one it cannot be chosen.
+    ///   - networks: what is not there cannot be chosen.
     ///   - onChange: called after changes that did not come from `restore`, on the thread that made them.
-    public init(separator: HarmonicSeparator? = nil, onChange: (@Sendable () -> Void)? = nil) {
-        self.separator = separator
+    public init(networks: Networks = .init(), onChange: (@Sendable () -> Void)? = nil) {
+        self.networks = networks
         self.onChange = onChange
     }
 
     /// Those that work here.
-    public var renderers: [RendererName] { RendererName.allCases.filter { engine(for: $0, wavtool: .usual) != nil } }
+    public var renderers: [RendererName] { RendererName.allCases.filter { $0 != .worldlineR11 || networks.separator != nil } }
+    public var resamplers: [ResamplerName] { ResamplerName.allCases.filter { $0 != .hifisampler || networks.hifisampler != nil } }
 
     /// The one in use, which is the usual one when what the document asks for does not work here.
     public var renderer: RendererName { renderer(of: document) }
-
     /// What CLASSIC uses, or would use.
+    public var resampler: ResamplerName { resampler(of: document) }
     public var wavtool: Renderer.Wavtool { wavtool(of: document) }
+
+    private func renderer(of document: Document) -> RendererName {
+        document.renderer.flatMap(RendererName.init).flatMap { renderers.contains($0) ? $0 : nil } ?? .usual
+    }
+
+    private func resampler(of document: Document) -> ResamplerName {
+        document.resampler.flatMap(ResamplerName.init).flatMap { resamplers.contains($0) ? $0 : nil } ?? .usual
+    }
 
     private func wavtool(of document: Document) -> Renderer.Wavtool { document.wavtool.flatMap(Renderer.Wavtool.init) ?? .usual }
 
-    private func renderer(of document: Document) -> RendererName {
-        document.renderer.flatMap(RendererName.init).flatMap { engine(for: $0, wavtool: .usual) == nil ? nil : $0 } ?? .usual
-    }
-
-    private func engine(for renderer: RendererName, wavtool: Renderer.Wavtool) -> Renderer.Engine? {
-        switch renderer {
-        case .worldlineR: .worldlineR
-        case .worldlineR11: separator.map { .worldlineR11($0) }
-        case .classic: .classic(wavtool: wavtool)
-        }
-    }
-
     private func engine(of document: Document) -> Renderer.Engine {
-        engine(for: renderer(of: document), wavtool: wavtool(of: document)) ?? .worldlineR
+        switch renderer(of: document) {
+        case .worldlineR: .worldlineR
+        case .worldlineR11: networks.separator.map { .worldlineR11($0) } ?? .worldlineR
+        case .classic: .classic(resampler: resampler(of: document) == .hifisampler ? networks.hifisampler : nil, wavtool: wavtool(of: document))
+        }
     }
 
     public var document: Document { lock.withLock { documentStorage } }
@@ -122,6 +144,10 @@ public final class Instrument: @unchecked Sendable {
 
     public func setRenderer(_ renderer: RendererName) {
         change { $0.renderer = renderer.rawValue }
+    }
+
+    public func setResampler(_ resampler: ResamplerName) {
+        change { $0.resampler = resampler.rawValue }
     }
 
     public func setWavtool(_ wavtool: Renderer.Wavtool) {

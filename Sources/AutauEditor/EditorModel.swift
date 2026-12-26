@@ -22,8 +22,10 @@ public final class EditorModel: ObservableObject {
         var renderer = Instrument.RendererName.usual
         /// The one that the song asks for, when it does not work here.
         var missingRenderer: String?
+        var resampler = Instrument.ResamplerName.usual
         var wavtool = Renderer.Wavtool.usual
         /// Like `missingRenderer`, while CLASSIC is in use.
+        var missingResampler: String?
         var missingWavtool: String?
         var phraseCount = 0
         var finishedCount = 0
@@ -69,7 +71,7 @@ public final class EditorModel: ObservableObject {
     public var openScore: ((Score) -> Void)?
     /// What to do about a voicebank that is gone.
     public var voicebankAdvice = ""
-    /// What to do about recordings that WORLDLINE-R1.1 has no memory to separate.
+    /// What to do about recordings that there is no memory to separate, for WORLDLINE-R1.1 or Hifisampler.
     public var preparationAdvice = ""
     private var lastRetry = Date.distantPast
     /// Asks whether the host leaves out where it plays.
@@ -130,15 +132,21 @@ public final class EditorModel: ObservableObject {
         }
         status.renderer = instrument.renderer
         status.missingRenderer = document.renderer.flatMap { $0 == status.renderer.rawValue ? nil : $0 }
+        status.resampler = instrument.resampler
         status.wavtool = instrument.wavtool
-        status.missingWavtool = document.wavtool.flatMap { $0 == status.wavtool.rawValue || status.renderer != .classic ? nil : $0 }
+        if status.renderer == .classic {
+            status.missingResampler = document.resampler.flatMap { $0 == status.resampler.rawValue ? nil : $0 }
+            status.missingWavtool = document.wavtool.flatMap { $0 == status.wavtool.rawValue ? nil : $0 }
+        }
         status.phraseCount = session.phraseCount
         status.finishedCount = session.finishedCount
         status.problems = Dictionary(session.problems.map { ($0.noteIndex, $0.kind) }) { first, _ in first }
         let unprepared = session.errors.count { ($0.underlying as? HarmonicSeparator.Failure) == .notEnoughMemory }
-        if unprepared > 0 {
-            status.error = "メモリ不足で歌えないフレーズがあります（\(unprepared)）。\(preparationAdvice)"
-            // They may have been prepared elsewhere since.
+        let unsung = session.errors.count { $0.underlying is ResamplerOutOfMemory }
+        if unprepared + unsung > 0 {
+            status.error = "メモリ不足で歌えないフレーズがあります（\(unprepared + unsung)）。"
+                + (unprepared > 0 ? preparationAdvice : "Resampler を worldline に変えると歌えます。")
+            // They may have been prepared elsewhere, or there may be more memory since.
             if session.isFinished, lastRetry.timeIntervalSinceNow < -5 {
                 lastRetry = Date()
                 instrument.session.retry()
@@ -186,6 +194,12 @@ public final class EditorModel: ObservableObject {
     func setRenderer(_ renderer: Instrument.RendererName) {
         guard document.renderer ?? Instrument.RendererName.usual.rawValue != renderer.rawValue else { return }
         instrument.setRenderer(renderer)
+        refresh()
+    }
+
+    func setResampler(_ resampler: Instrument.ResamplerName) {
+        guard document.resampler ?? Instrument.ResamplerName.usual.rawValue != resampler.rawValue else { return }
+        instrument.setResampler(resampler)
         refresh()
     }
 
