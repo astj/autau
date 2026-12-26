@@ -22,7 +22,7 @@ UTAU 音源を Logic Pro で歌わせる Audio Unit。使い方は [README.md](R
 ## 構成の決まり
 
 - `AutauCore` は譜面・音源・合成・再生だけを持ち、Audio Unit にも画面にも依存させない。`Instrument` もホストと画面を知らない。
-- `AutauHifi`（Apache 2.0）には、ほかのターゲットを依存させない。使うのは CLI とテスト、組み込むと決めたアプリだけ。非営利限定のボコーダーは commit しない。
+- `AutauHifi`（Apache 2.0）には、ほかのターゲットを依存させない。使うのは CLI とテスト、組み込むと決めたアプリとプラグインだけ（`AUTAU_HIFI` のとき。design.md 11 章）。非営利限定のボコーダーは commit しない。
 - `AutauEditor` は `Instrument` と編集画面。プラグインと iPad アプリ（`app/`）が同じ画面を開くので、どちらで動いているかで分けるのは `EditorPlayer` の有無だけにする。
 - iPad の AUv3 は `AutauUnit` と `CAudioUnitV3`、拡張とホスト役は `app/`。Mac の v2 と種別・保存する状態を揃える（design.md 6 章）。
 - Linux でビルドされないのは、`AutauEditor` の SwiftUI を使うファイル（`EditorModel`、`EditorView`、`EditorTools`、`PianoRollView`、`VoiceView`）、`Sources/AutauPlugin/View.swift` と、それを呼ぶ `Factory.swift` の数行、`AutauUnit` と `CAudioUnitV3` の中身、`app/`。計算や判断はここに置かず、`PianoRollLayout` のように Linux でもテストできる側に置く。

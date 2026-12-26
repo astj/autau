@@ -75,13 +75,14 @@ SOFTWARE.
 <https://github.com/openhachimi/hifisampler>
 
 `Sources/AutauHifi` is a Swift port of OpenUtau's C# port of it, under the Apache License 2.0, which is in
-[Sources/AutauHifi/LICENSE](Sources/AutauHifi/LICENSE). The first lines of each file say what has been changed. Nothing else in
-this repository needs that folder.
+[Sources/AutauHifi/LICENSE](Sources/AutauHifi/LICENSE). The first lines of each file say what has been changed. The
+plugin and the app only have it inside when they are built with the vocoder below.
 
 The vocoder it runs is not in this repository; `tools/fetch-hifisampler.sh` fetches it. It is by the
 [OpenVPI Team](https://github.com/openvpi/vocoders), under
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): **what contains it must not be used commercially**, and
-has to come with its `NOTICE-vocoder.txt`.
+has to come with its `NOTICE-vocoder.txt`. `tools/run-ipad-app.sh` and `tools/build-component.sh` put both into the app and the
+component when the vocoder was fetched, unless `AUTAU_HIFI=no` is set.
 
 ## SingingVocoders
 

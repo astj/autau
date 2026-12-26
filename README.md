@@ -17,13 +17,21 @@ auval -v aumu utau Astj
 
 ## 合成方法
 
-OpenUtau と同じ WORLDLINE-R と CLASSIC（resampler は worldline）から選べます。初期値は WORLDLINE-R です。プラグインや iPad アプリを組み立てる前に次のコマンドで分離モデルと ONNX Runtime を取得しておくと（約 180 MB）、WORLDLINE-R1.1 も選べます。
+OpenUtau と同じ WORLDLINE-R と CLASSIC から選べます。CLASSIC では Wavtool も選べます。初期値は WORLDLINE-R です。プラグインや iPad アプリを組み立てる前に次のコマンドで分離モデルと ONNX Runtime を取得しておくと（約 180 MB）、WORLDLINE-R1.1 も選べます。
 
 ```
 tools/fetch-hnsep.sh
 ```
 
 R1.1 は、初めて使う音の準備に 1 つ 1 秒ほどかかります。iPad のプラグインでメモリが足りないと出たときは、アプリの音源の一覧で音源を長押しし、「WORLDLINE-R1.1 の準備」をしてください。
+
+CLASSIC の Resampler に hifisampler も加えるには、代わりに次のコマンドを使います（R1.1 に要るものも入ります。合わせて約 280 MB）。合成には時間がかかります。
+
+```
+tools/fetch-hifisampler.sh
+```
+
+**hifisampler を組み込んだプラグインやアプリは、営利目的で使ったり配ったりできません。** 使っているボコーダーが非営利限定（CC BY-NC-SA 4.0）のためです。取得した後で外して組み立てるときは、`AUTAU_HIFI=no tools/build-component.sh` のようにします。
 
 ## iPad アプリ
 
@@ -58,11 +66,10 @@ swift run -c release autau-cli make-test-data /tmp/autau-test
 swift run -c release autau-cli render /tmp/autau-test/voicebank /tmp/autau-test/plain.ust /tmp/plain.wav
 ```
 
-Classic の Hifisampler でも歌わせられます。使うモデルは非営利限定（CC BY-NC-SA 4.0）なので、リポジトリには入れていません。
+Classic の hifisampler でも歌わせられます。モデルは非営利限定なので、リポジトリには入れていません。先に `tools/fetch-hifisampler.sh` で取得します。
 
 ```
-tools/fetch-hifisampler.sh /tmp/hifisampler
-swift run -c release autau-cli render --hifisampler /tmp/hifisampler <音源フォルダ> <曲.ust> <出力.wav>
+swift run -c release autau-cli render --hifisampler app/Frameworks <音源フォルダ> <曲.ust> <出力.wav>
 ```
 
 ## テスト
@@ -75,4 +82,4 @@ OpenUtau の計算結果（`Tests/AutauCoreTests/Reference`）と比較します
 
 ## ライセンス
 
-[MIT](LICENSE)。取り込んでいる他のソフトウェアの表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。音源は含みません。UTAU 音源を使うときは、それぞれの利用規約に従ってください。
+[MIT](LICENSE)。`Sources/AutauHifi` だけは [Apache License 2.0](Sources/AutauHifi/LICENSE) です。取り込んでいる他のソフトウェアの表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。音源は含みません。UTAU 音源を使うときは、それぞれの利用規約に従ってください。
