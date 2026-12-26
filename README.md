@@ -17,7 +17,7 @@ auval -v aumu utau Astj
 
 ## 合成方法
 
-OpenUtau と同じ WORLDLINE-R で歌います。プラグインや iPad アプリを組み立てる前に次のコマンドで分離モデルと ONNX Runtime を取得しておくと（約 180 MB）、WORLDLINE-R1.1 も選べます。
+OpenUtau と同じ WORLDLINE-R と CLASSIC（resampler は worldline）から選べます。初期値は WORLDLINE-R です。プラグインや iPad アプリを組み立てる前に次のコマンドで分離モデルと ONNX Runtime を取得しておくと（約 180 MB）、WORLDLINE-R1.1 も選べます。
 
 ```
 tools/fetch-hnsep.sh

@@ -137,6 +137,14 @@ public struct EditorView: View {
                 ForEach(model.instrument.renderers, id: \.self) { Text($0.rawValue) }
             }
             .pickerStyle(.inline)
+            if model.status.renderer == .classic {
+                // Pickers in menus show neither their name nor the title of a section around them.
+                Section("Wavtool") {
+                    ForEach(Renderer.Wavtool.allCases, id: \.self) { wavtool in
+                        Toggle(wavtool.rawValue, isOn: Binding(get: { model.status.wavtool == wavtool }, set: { _ in model.setWavtool(wavtool) }))
+                    }
+                }
+            }
             ForEach(model.instrument.renderers.compactMap(\.explanation), id: \.self) { Text($0) }
         } label: {
             // The names differ at their ends.
@@ -214,6 +222,9 @@ public struct EditorView: View {
             if let missing = model.status.missingRenderer {
                 Text("\(missing) はここでは使えないため、\(model.status.renderer.rawValue) で鳴らします。").foregroundColor(.orange)
             }
+            if let missing = model.status.missingWavtool {
+                Text("Wavtool の \(missing) はここでは使えないため、\(model.status.wavtool.rawValue) で鳴らします。").foregroundColor(.orange)
+            }
             if !model.status.problems.isEmpty {
                 Label("歌えない音 \(model.status.problems.count)", systemImage: "exclamationmark.triangle").foregroundColor(.orange)
             }
@@ -243,7 +254,7 @@ private extension Instrument.RendererName {
     /// For what the name does not tell.
     var explanation: String? {
         switch self {
-        case .worldlineR: nil
+        case .worldlineR, .classic: nil
         case .worldlineR11: "R1.1 は、初めて使う音の準備に時間がかかります。"
         }
     }

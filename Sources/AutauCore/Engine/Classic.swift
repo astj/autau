@@ -181,8 +181,8 @@ struct ClassicItem: Hashable, Sendable {
         let voiced = Double(features.f0.count { $0 > 40 }) / Double(features.count)
         let voice = Worldline.Voice(gender: .init(repeating: 0.5 + Double(segment.gender) * 0.005, count: features.count),
                                    breathiness: .init(repeating: 0.5 + Double(flags.breathiness) * 0.005, count: features.count),
-                                   stretch: [])
-        let audio = Worldline.r.synthesize(features, voice: voice,
+                                   stretch: .init(repeating: 1, count: features.count))
+        let audio = source.engine.synthesize(features, voice: voice, seed: 0,
                                          tension: 0.5 + Double(flags.tension) * 0.005,
                                          voicing: Double(flags.voicing) * 0.01)
         let first = min(audio.count, Int(startMs * 44100 / 1000))

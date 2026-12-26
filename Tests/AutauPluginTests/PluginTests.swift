@@ -195,7 +195,7 @@ struct PluginTests {
         instrument.setScore(Sample.score)
         let state = try instrument.savedState()
         #expect(throws: (any Error).self) { try instrument.restore(Data("{}".utf8)) }
-        #expect(throws: Instrument.RestoreError.self) { try instrument.restore(Data(#"{"version":2}"#.utf8)) }
+        #expect(throws: Instrument.RestoreError.self) { try instrument.restore(Data(#"{"version":3}"#.utf8)) }
         #expect(instrument.document.score == Sample.score)
         try instrument.restore(state)
     }
@@ -230,7 +230,7 @@ struct PluginTests {
 
     @Test func renderersCanBeChosen() throws {
         let instrument = Instrument(separator: HarmonicSeparator(network: EvenNetwork())), plain = Instrument()
-        #expect(instrument.renderers == [.worldlineR, .worldlineR11] && plain.renderers == [.worldlineR])
+        #expect(instrument.renderers == [.worldlineR, .worldlineR11, .classic] && plain.renderers == [.worldlineR, .classic])
         for instrument in [instrument, plain] {
             instrument.setScore(Sample.score)
             instrument.setVoicebank(path: Sample.voicebank.path)
@@ -262,10 +262,48 @@ struct PluginTests {
         #expect(!String(decoding: state, as: UTF8.self).contains("renderer"))
         #expect(try Instrument.document(fromSavedState: state) == document)
         // One that is not made yet.
-        document.renderer = "CLASSIC"
+        document.renderer = "ENUNU"
         let instrument = Instrument()
         try instrument.restore(Instrument.savedState(of: document))
-        #expect(instrument.renderer == .worldlineR && instrument.document.renderer == "CLASSIC")
+        #expect(instrument.renderer == .worldlineR && instrument.document.renderer == "ENUNU")
+    }
+
+    @Test func wavtoolsCanBeChosen() throws {
+        let instrument = Instrument()
+        instrument.setScore(Sample.score)
+        instrument.setVoicebank(path: Sample.voicebank.path)
+        func audio() -> [Float] {
+            instrument.waitUntilFinished()
+            return instrument.session.mixdown().audio.samples
+        }
+        // Not in use yet.
+        instrument.setWavtool(.simple)
+        #expect(audio() == Sample.audio)
+        instrument.setRenderer(.classic)
+        let simple = audio()
+        instrument.setWavtool(.coalesce)
+        let coalesce = audio()
+        let state = try instrument.savedState()
+        instrument.setWavtool(.convergence)
+        let convergence = audio()
+        #expect(Set([Sample.audio, simple, coalesce, convergence]).count == 4)
+        try instrument.restore(state)
+        #expect(instrument.wavtool == .coalesce && audio() == coalesce)
+
+        var document = instrument.document
+        document.wavtool = "moresampler"
+        instrument.open(document)
+        #expect(instrument.wavtool == .convergence && instrument.document.wavtool == "moresampler" && audio() == convergence)
+    }
+
+    @Test func readsVersion1() throws {
+        var document = Instrument.Document()
+        document.score = Sample.score
+        document.score.defaultExpressions[.breath] = 20
+        let state = String(decoding: try Instrument.savedState(of: document), as: UTF8.self)
+        let old = state.replacingOccurrences(of: #""version":2"#, with: #""version":1"#)
+        #expect(old != state)
+        #expect(try Instrument.document(fromSavedState: Data(old.utf8)) == document)
     }
 
     /// The window and the audio thread at the same time. Mostly for the thread sanitizer.

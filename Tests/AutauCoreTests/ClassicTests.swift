@@ -62,4 +62,50 @@ struct ClassicTests {
         }
         #expect(try renderer.render(original).audio == audio)
     }
+
+    @Test func enginesAreTheSameWithTheSameParts() {
+        final class Silence: Resampler {
+            func resample(_ item: ResamplerItem) -> [Float] { [] }
+        }
+        let resampler = Silence()
+        let engines: [Renderer.Engine] = [
+            .worldlineR, .classic, .classic(wavtool: .coalesce), .classic(resampler: resampler), .classic(resampler: Silence()),
+            .classic(resampler: resampler, wavtool: .coalesce),
+        ]
+        for i in engines.indices {
+            for j in engines.indices { #expect((engines[i] == engines[j]) == (i == j)) }
+        }
+    }
+
+    @Test func singsWhatIsDrawnOnThePitch() throws {
+        let renderer = Renderer(voicebank: TestData.voicebank, engine: .classic(wavtool: .convergence))
+        var score = Score(notes: [Note(position: 0, duration: 480, tone: 60, lyric: "あ"), Note(position: 480, duration: 480, tone: 62, lyric: "い")])
+        func keys() throws -> [ClassicItem.ResampleKey] {
+            let phrase = try #require(renderer.phrases(of: score).phrases.first)
+            return try phrase.segments.map { try #require($0.classic).resampleKey(for: $0) }
+        }
+        let plain = try keys(), audio = try renderer.render(score).audio
+        score.pitchDeviation = PitchDeviation([.init(tick: 100, cents: 0), .init(tick: 200, cents: 80), .init(tick: 300, cents: 0)])
+        let drawn = try keys()
+        // Only the note that it was drawn on is made again.
+        #expect(drawn.count == 2 && drawn[0] != plain[0] && drawn[1] == plain[1])
+        #expect(try renderer.render(score).audio != audio)
+    }
+
+    @Test func cacheEvictsByBytesAndRetriesFailures() throws {
+        let cache = LimitedCache<Int, String>(limit: 3)
+        func value(for key: Int, make: () throws -> String) rethrows -> String {
+            try cache.value(for: key, bytes: \.utf8.count, make: make)
+        }
+        _ = value(for: 1) { "a" }
+        _ = value(for: 2) { "bb" }
+        #expect(value(for: 1) { "miss" } == "a")
+        _ = value(for: 3) { "c" }
+        #expect(value(for: 2) { "new" } == "new")
+        _ = value(for: 4) { "oversize" }
+        #expect(value(for: 2) { "miss" } == "new")
+        enum Failure: Error { case failed }
+        #expect(throws: Failure.self) { try value(for: 4) { throw Failure.failed } }
+        #expect(value(for: 4) { "ok" } == "ok")
+    }
 }

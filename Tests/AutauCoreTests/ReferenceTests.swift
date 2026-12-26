@@ -87,13 +87,15 @@ struct ReferenceTests {
     }
 
     /// With the voicebank and phonemizer the song is for.
-    func renderer(for name: String, engine: Renderer.Engine = .worldlineR, withR11: Bool = false) -> Renderer {
+    func renderer(for name: String, engine: Renderer.Engine = .worldlineR) -> Renderer {
         let song = (SampleSongs.all + SampleSongs.random).first { $0.name == name }!
-        if withR11 {
-            return Self.r11Renderers![song.voicebank]![song.isJapanese ? 0 : 1]
-        }
         return Renderer(voicebank: TestData.voicebanks[song.voicebank]!,
                         phonemizer: song.isJapanese ? JapanesePhonemizer() : LyricPhonemizer(), engine: engine)
+    }
+
+    private func r11Renderer(for name: String) -> Renderer {
+        let song = (SampleSongs.all + SampleSongs.random).first { $0.name == name }!
+        return Self.r11Renderers![song.voicebank]![song.isJapanese ? 0 : 1]
     }
 
     func load(_ song: String, from folder: String = "ref") throws -> (Score, ReferenceDump) {
@@ -190,7 +192,7 @@ struct ReferenceTests {
     }
 
     @Test(.enabled(if: referenceRoot != nil && hnsepRoot != nil), arguments: songs) func audioMatchesWithR11(_ song: String) throws {
-        try compareAudio(song, renderer: renderer(for: song, withR11: true), folder: "ref11")
+        try compareAudio(song, renderer: r11Renderer(for: song), folder: "ref11")
     }
 
     private func compareAudio(_ song: String, renderer: Renderer, folder: String) throws {

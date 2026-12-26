@@ -48,7 +48,11 @@ struct DamagedFileTests {
         return data
     }()
 
-    private static let r11 = Renderer.Engine.worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8)))
+    /// Each reads and stretches samples in its own way.
+    private static let engines: [Renderer.Engine] = [
+        .worldlineR, .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8))),
+        .classic(wavtool: .convergence), .classic(wavtool: .coalesce), .classic(resampler: SilentResampler()),
+    ]
 
     private func problems(oto: String = oto, ust: String = ust, wav: Data = wav, frq: Data? = nil,
                           engine: Renderer.Engine = .worldlineR) throws -> [RenderProblem] {
@@ -75,15 +79,15 @@ struct DamagedFileTests {
     }
 
     @Test func undamaged() throws {
-        #expect(try problems().isEmpty)
-        #expect(try problems(frq: Self.frq).isEmpty)
-        #expect(try problems(engine: Self.r11).isEmpty)
-        #expect(try problems(frq: Self.frq, engine: Self.r11).isEmpty)
+        for engine in Self.engines {
+            #expect(try problems(engine: engine).isEmpty)
+            #expect(try problems(frq: Self.frq, engine: engine).isEmpty)
+        }
     }
 
-    @Test(arguments: [0, 1, 100, 219, 220, 221, 440, 441, 442, 882, 1000], [false, true]) func shortSamples(count: Int, withR11: Bool) throws {
+    @Test(arguments: [0, 1, 100, 219, 220, 221, 440, 441, 442, 882, 1000], engines.indices) func shortSamples(count: Int, engine: Int) throws {
         do {
-            _ = try problems(wav: WaveFile(samples: Array(Self.samples.prefix(count))).data(), engine: withR11 ? Self.r11 : .worldlineR)
+            _ = try problems(wav: WaveFile(samples: Array(Self.samples.prefix(count))).data(), engine: Self.engines[engine])
         } catch let error as RenderError {
             #expect(error.underlying is AnalyzedSegment.Failure)
         }
@@ -105,7 +109,7 @@ struct DamagedFileTests {
         }
     }
 
-    private struct SilentResampler: Resampler {
+    private final class SilentResampler: Resampler {
         func resample(_ item: ResamplerItem) -> [Float] {
             #expect(item.bends.count < 1 << 22)
             return .init(repeating: 0, count: Int(item.length * 44.1))
@@ -130,13 +134,11 @@ struct DamagedFileTests {
     @Test(arguments: 0..<4) func anything(seed: Int) throws {
         var random = Random(state: UInt64(seed + 1))
         let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 50
-        let engines: [Renderer.Engine] = [.worldlineR, Self.r11, .classic(wavtool: .convergence), .classic(wavtool: .coalesce),
-                                          .classic(resampler: SilentResampler())]
         for i in 0..<count {
             let which = Int.random(in: 0..<4, using: &random)
             _ = try? problems(oto: which == 0 ? damage(Self.oto, &random) : Self.oto, ust: which == 1 ? damage(Self.ust, &random) : Self.ust,
                               wav: which == 2 ? damage(Self.wav, header: 44, &random) : Self.wav,
-                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: engines[i % engines.count])
+                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: Self.engines[i % Self.engines.count])
         }
     }
 

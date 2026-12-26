@@ -36,16 +36,15 @@ func separator(in folder: URL) throws -> HarmonicSeparator {
 var engine = Renderer.Engine.worldlineR
 do {
     var wavtool: Renderer.Wavtool?
-    for (option, value) in [("--simple", Renderer.Wavtool.simple), ("--convergence", .convergence),
-                            ("--coalesce", .coalesce)] {
-        guard let index = arguments.firstIndex(of: option) else { continue }
-        arguments.remove(at: index)
-        wavtool = value
+    if let index = arguments.firstIndex(of: "--classic"), index + 1 < arguments.count {
+        wavtool = Renderer.Wavtool(rawValue: arguments[index + 1])
+        if wavtool == nil { fail("no such wavtool: \(arguments[index + 1])") }
+        arguments.removeSubrange(index...index + 1)
     }
     if let folder = folder(after: "--hifisampler") {
         let vocoder = OnnxVocoder(runtime: runtime(in: folder), model: folder.appendingPathComponent("vocoder.onnx"))
         try vocoder.load()
-        engine = .classic(resampler: Hifisampler(vocoder: vocoder, separator: try separator(in: folder)), wavtool: wavtool ?? .simple)
+        engine = .classic(resampler: Hifisampler(vocoder: vocoder, separator: try separator(in: folder)), wavtool: wavtool ?? .usual)
     } else if let wavtool {
         engine = .classic(wavtool: wavtool)
     } else if let folder = folder(after: "--r11") {
@@ -100,9 +99,9 @@ default:
                    --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
                    The engine is WORLDLINE-R, or one of these:
                    --r11 <folder>: WORLDLINE-R1.1, with what tools/fetch-hnsep.sh put into the folder
-                   --simple, --convergence, --coalesce: Classic with this wavtool
-                   --hifisampler <folder>: Classic with this resampler, with what tools/fetch-hifisampler.sh put into
-                   the folder; its wavtool is simple if not given
+                   --classic <wavtool>: CLASSIC, with convergence, coalesce or simple
+                   --hifisampler <folder>: CLASSIC with this resampler, with what tools/fetch-hifisampler.sh put into
+                   the folder; can be given together with --classic
                autau-cli make-test-data <folder>
                    write synthetic voicebanks and songs
         """, code: 2)

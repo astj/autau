@@ -13,6 +13,9 @@ public final class Instrument: @unchecked Sendable {
         /// The name OpenUtau has for what makes the sound; nil for the usual one. Kept even when there is no such
         /// renderer here, as there may be one where the song is opened next.
         public var renderer: String?
+        /// The name OpenUtau has for what puts the phonemes of CLASSIC together; nil for the usual one. Kept like the
+        /// renderer, also while another renderer is in use.
+        public var wavtool: String?
         public var score = Score()
         /// Where the host has the start of the song, in quarter notes.
         public var startBeat = 0.0
@@ -24,8 +27,17 @@ public final class Instrument: @unchecked Sendable {
     public enum RendererName: String, CaseIterable, Sendable {
         case worldlineR = "WORLDLINE-R"
         case worldlineR11 = "WORLDLINE-R1.1"
+        case classic = "CLASSIC"
 
         public static let usual = worldlineR
+
+        /// What notes can be given that changes how they sound.
+        var expressions: [NoteExpression] {
+            switch self {
+            case .worldlineR, .worldlineR11: [.volume, .velocity, .modulation, .gender, .breath]
+            case .classic: [.volume, .velocity, .attack, .decay, .gender, .tension, .breathiness, .voicing]
+            }
+        }
     }
 
     public enum VoicebankState: Sendable {
@@ -60,20 +72,30 @@ public final class Instrument: @unchecked Sendable {
     }
 
     /// Those that work here.
-    public var renderers: [RendererName] { RendererName.allCases.filter { engine(for: $0) != nil } }
+    public var renderers: [RendererName] { RendererName.allCases.filter { engine(for: $0, wavtool: .usual) != nil } }
 
     /// The one in use, which is the usual one when what the document asks for does not work here.
     public var renderer: RendererName { renderer(of: document) }
 
+    /// What CLASSIC uses, or would use.
+    public var wavtool: Renderer.Wavtool { wavtool(of: document) }
+
+    private func wavtool(of document: Document) -> Renderer.Wavtool { document.wavtool.flatMap(Renderer.Wavtool.init) ?? .usual }
+
     private func renderer(of document: Document) -> RendererName {
-        document.renderer.flatMap(RendererName.init).flatMap { engine(for: $0) == nil ? nil : $0 } ?? .usual
+        document.renderer.flatMap(RendererName.init).flatMap { engine(for: $0, wavtool: .usual) == nil ? nil : $0 } ?? .usual
     }
 
-    private func engine(for renderer: RendererName) -> Renderer.Engine? {
+    private func engine(for renderer: RendererName, wavtool: Renderer.Wavtool) -> Renderer.Engine? {
         switch renderer {
         case .worldlineR: .worldlineR
         case .worldlineR11: separator.map { .worldlineR11($0) }
+        case .classic: .classic(wavtool: wavtool)
         }
+    }
+
+    private func engine(of document: Document) -> Renderer.Engine {
+        engine(for: renderer(of: document), wavtool: wavtool(of: document)) ?? .worldlineR
     }
 
     public var document: Document { lock.withLock { documentStorage } }
@@ -100,6 +122,10 @@ public final class Instrument: @unchecked Sendable {
 
     public func setRenderer(_ renderer: RendererName) {
         change { $0.renderer = renderer.rawValue }
+    }
+
+    public func setWavtool(_ wavtool: Renderer.Wavtool) {
+        change { $0.wavtool = wavtool.rawValue }
     }
 
     public func setScore(_ score: Score) {
@@ -185,7 +211,7 @@ public final class Instrument: @unchecked Sendable {
         }
         if reloadsVoicebank || document.voicebankPath != old.voicebankPath {
             loadVoicebank()
-        } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases || renderer(of: document) != renderer(of: old),
+        } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases || engine(of: document) != engine(of: old),
                   case .loaded(let voicebank) = voicebankStorage {
             startRenderer(voicebank)
         }
@@ -222,14 +248,15 @@ public final class Instrument: @unchecked Sendable {
     /// With the lock held.
     private func startRenderer(_ voicebank: Voicebank) {
         let phonemizer: any Phonemizer = documentStorage.usesLyricsAsAliases ? LyricPhonemizer() : JapanesePhonemizer()
-        session.setRenderer(Renderer(voicebank: voicebank, phonemizer: phonemizer, engine: engine(for: renderer(of: documentStorage)) ?? .worldlineR))
+        session.setRenderer(Renderer(voicebank: voicebank, phonemizer: phonemizer, engine: engine(of: documentStorage)))
     }
 
     // MARK: Saving
 
     private struct SavedState: Codable {
         /// Goes up when older versions could no longer read the document.
-        static let currentVersion = 1
+        /// 2 has tension, breathiness and voicing among the expressions.
+        static let currentVersion = 2
         var version = currentVersion
         var document: Document
     }

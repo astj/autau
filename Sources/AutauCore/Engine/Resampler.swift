@@ -2,8 +2,8 @@
 import Foundation
 
 /// Turns part of a sample into one note, as the resamplers of UTAU do. Whoever has one brings it along; WORLDLINE is
-/// built in.
-public protocol Resampler: Sendable {
+/// built in. Two are the same only when they are one object.
+public protocol Resampler: AnyObject, Sendable {
     /// Returns what the wavtool places, from the oto entry's offset on, at `Renderer.sampleRate`. Can be called from
     /// several threads.
     func resample(_ item: ResamplerItem) throws -> [Float]

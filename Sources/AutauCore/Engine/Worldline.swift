@@ -98,9 +98,9 @@ struct Worldline {
     }
 
     /// - Parameters:
-    ///   - tension, voicing: as the engine takes them: from 0 to 1, with 0.5 and 1 for no change.
     ///   - seed: of the noise, for the engine that makes its own.
-    func synthesize(_ features: Features, voice: Voice, tension: Double = 0.5, voicing: Double = 1, seed: UInt64 = 0) -> [Float] {
+    ///   - tension, voicing: from 0 to 1, the same all the way; these change nothing.
+    func synthesize(_ features: Features, voice: Voice, seed: UInt64, tension: Double = 0.5, voicing: Double = 1) -> [Float] {
         let count = features.count
         let (bins, fftSize, sampleRate) = (Int32(Self.bins), Int32(Self.fftSize), Int32(Self.sampleRate))
         var features = features
@@ -214,9 +214,8 @@ struct AnalyzedSegment {
         breathiness = Double(segment.breath) * 0.01
     }
 
-    /// - Parameter classic: as the resampler has it, which gets all frames, and levels the result instead of the sample.
-    static func stretch(_ segment: Phrase.Segment, frames: Range<Int>, source: SourceSample, cache: AnalysisCache,
-                        classic: Bool = false) throws -> (Worldline.Features, modulation: [Double], stretch: [Double]) {
+    static func stretch(_ segment: Phrase.Segment, frames: Range<Int>, source: SourceSample,
+                        cache: AnalysisCache, classic: Bool = false) throws -> (Worldline.Features, modulation: [Double], stretch: [Double]) {
         let engine = source.engine
         let frameMs = engine.frameMs
         let hop = engine.hopSize

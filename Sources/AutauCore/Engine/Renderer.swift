@@ -9,30 +9,48 @@ public struct RenderedPhrase: Sendable {
 
 /// Renders phrases with one voicebank. Safe to use from several threads.
 public final class Renderer: Sendable {
-    public enum Wavtool: Sendable {
-        case simple
-        case convergence
-        case coalesce
-    }
-
     /// How phrases are made. OpenUtau has the same renderers.
-    public enum Engine: Sendable {
+    public enum Engine: Sendable, Equatable {
         case worldlineR
         /// WORLDLINE-R1.1, which takes the noise of a voice apart from the rest.
         case worldlineR11(HarmonicSeparator)
-        /// The built-in worldline resampler makes the notes when there is no other one.
+        /// OpenUtau Classic. The built-in worldline resampler makes the notes when there is no other one.
         case classic(resampler: (any Resampler)? = nil, wavtool: Wavtool = .simple)
 
         public static var classic: Self { .classic() }
 
-        /// The frames it works on.
+        /// What analyzes the samples, and tells how long and how fine phrases may be.
         var worldline: Worldline {
-            if case .worldlineR11 = self { .r11 } else { .r }
+            switch self {
+            case .worldlineR, .classic: .r
+            case .worldlineR11: .r11
+            }
         }
 
         var separator: HarmonicSeparator? {
-            if case let .worldlineR11(separator) = self { separator } else { nil }
+            switch self {
+            case .worldlineR, .classic: nil
+            case .worldlineR11(let separator): separator
+            }
         }
+
+        public static func == (a: Engine, b: Engine) -> Bool {
+            switch (a, b) {
+            case (.worldlineR, .worldlineR): true
+            case let (.worldlineR11(a), .worldlineR11(b)): a == b
+            case let (.classic(a, wavtool), .classic(b, otherWavtool)): a === b && wavtool == otherWavtool
+            default: false
+            }
+        }
+    }
+
+    /// What puts the phonemes of Classic together, by OpenUtau's names and in its order.
+    public enum Wavtool: String, CaseIterable, Sendable {
+        case convergence
+        case coalesce
+        case simple
+
+        public static let usual = convergence
     }
 
     public static let sampleRate = Worldline.sampleRate
@@ -45,7 +63,7 @@ public final class Renderer: Sendable {
     /// Decoded samples with their pitch and harmonic part, which take longer to find than the rest of a segment.
     private let sources = LimitedCache<URL, SourceSample>(limit: CacheLimit.bytes)
     private let analyses = AnalysisCache(limit: CacheLimit.bytes)
-    /// What the resampler made of the notes. About three minutes of audio.
+    /// What Classic made of each phoneme, up to about three minutes.
     private let resamples = LimitedCache<ClassicItem.ResampleKey, [Float]>(limit: 32 << 20)
     /// What resamplers have asked for.
     private let harmonics = LimitedCache<URL, [Float]>(limit: CacheLimit.bytes)
@@ -69,8 +87,8 @@ public final class Renderer: Sendable {
     /// About how many bytes it takes to render a phrase.
     func memory(for phrase: Phrase) -> Int { Int(phrase.lengthMs / 1000 * Double(engine.worldline.bytesPerSecond)) }
 
-    /// At the level the engine gives it. Takes a phrase that was built for the same engine. Fails when a sample cannot be
-    /// read or its oto entry leaves nothing of it.
+    /// At the level the engine gives it. The phrase has to be from `phrases(of:)` of a renderer with the same engine.
+    /// Fails when a sample cannot be read or its oto entry leaves nothing of it.
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
         try render(phrase, seed: phrase.seed)
     }
@@ -81,7 +99,7 @@ public final class Renderer: Sendable {
         switch engine {
         case .worldlineR, .worldlineR11:
             let segments = try phrase.segments.map { segment in
-                try withSource(of: segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
+                try withSource(segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
             }
             let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
             samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
@@ -94,8 +112,8 @@ public final class Renderer: Sendable {
                     throw Failure.incompatiblePhrase
                 }
                 let key = item.resampleKey(for: segment)
-                let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.size }) {
-                    try withSource(of: segment) { try resample(item, of: segment, source: $0, with: resampler) }
+                let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.stride }) {
+                    try withSource(segment) { try resample(item, of: segment, source: $0, with: resampler) }
                 }
                 if wavtool == .coalesce {
                     coalesce.mix(audio, item: item, into: &output)
@@ -130,7 +148,8 @@ public final class Renderer: Sendable {
         return ClassicItem.quantized(samples)
     }
 
-    private func withSource<T>(of segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {
+    /// Errors tell which sample they are about.
+    private func withSource<T>(_ segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {
         do {
             return try body(sources.value(for: segment.file, bytes: \.bytes) {
                 try SourceSample(contentsOf: segment.file, separator: engine.separator)

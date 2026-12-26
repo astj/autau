@@ -48,11 +48,10 @@ final class LimitedCache<Key: Hashable, Value>: @unchecked Sendable {
             }
         }
         let value = try make()
-        let entrySize = size(value)
-        // It would push out everything else, and then not stay itself.
-        guard entrySize <= limit else { return value }
         condition.withLock {
-            let entry = Entry(value: value, bytes: entrySize, lastUse: useCount)
+            let entry = Entry(value: value, bytes: size(value), lastUse: useCount)
+            // It would only push out the others.
+            guard entry.bytes <= limit else { return }
             entries[key] = entry
             bytes += entry.bytes
             while bytes > limit, let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse }) {
