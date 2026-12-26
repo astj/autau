@@ -23,6 +23,15 @@ public final class Instrument: @unchecked Sendable {
 
         public init() {}
 
+        /// All of it, also what is not set.
+        fileprivate var singing: SongFile.Singing {
+            get { .init(renderer: renderer, resampler: resampler, wavtool: wavtool, usesLyricsAsAliases: usesLyricsAsAliases) }
+            set {
+                (renderer, resampler, wavtool) = (newValue.renderer, newValue.resampler, newValue.wavtool)
+                usesLyricsAsAliases = newValue.usesLyricsAsAliases ?? usesLyricsAsAliases
+            }
+        }
+
         /// Goes by what a file says, and leaves the rest as it is.
         public mutating func take(_ singing: SongFile.Singing) {
             renderer = singing.renderer ?? renderer
@@ -92,8 +101,14 @@ public final class Instrument: @unchecked Sendable {
     /// Reading a voicebank takes a while.
     private let loading = DispatchQueue(label: "autau.voicebank", qos: .userInitiated)
     /// Scores to go back to, the last one first to come, and those gone back from. Not saved.
-    private var undoStack: [Score] = []
-    private var redoStack: [Score] = []
+    private var undoStack: [Step] = []
+    private var redoStack: [Step] = []
+
+    private struct Step {
+        var score: Score
+        /// How the song was sung, where another one took its place. Choosing that by hand is not a step.
+        var singing: SongFile.Singing?
+    }
     private static let undoLimit = 200
     /// Counts the times a voicebank was asked for; only the last one matters.
     private var loadNumber = 0
@@ -168,12 +183,32 @@ public final class Instrument: @unchecked Sendable {
         change { $0.wavtool = wavtool.rawValue }
     }
 
-    public func setSinging(_ singing: SongFile.Singing) {
-        change { $0.take(singing) }
-    }
-
     public func setScore(_ score: Score) {
         editScore { $0 = score }
+    }
+
+    /// Another song in place of this one, with how it is to be sung. One step to undo.
+    public func setSong(_ score: Score, singing: SongFile.Singing) {
+        change { document in
+            push(Step(score: document.score, singing: document.singing))
+            document.score = score
+            document.take(singing)
+        }
+    }
+
+    /// With the lock held.
+    private func push(_ step: Step) {
+        undoStack.append(step)
+        undoStack.removeFirst(max(0, undoStack.count - Self.undoLimit))
+        redoStack = []
+    }
+
+    /// With the lock held. Goes to the last step of a stack, and leaves the way back on the other one.
+    private func go(to stack: inout [Step], from other: inout [Step], _ document: inout Document) {
+        guard let step = stack.popLast() else { return }
+        other.append(Step(score: document.score, singing: step.singing.map { _ in document.singing }))
+        document.score = step.score
+        if let singing = step.singing { document.singing = singing }
     }
 
     /// Changes the score in a way that can be undone.
@@ -181,11 +216,7 @@ public final class Instrument: @unchecked Sendable {
         change { document in
             let old = document.score
             body(&document.score)
-            if document.score != old {
-                undoStack.append(old)
-                undoStack.removeFirst(max(0, undoStack.count - Self.undoLimit))
-                redoStack = []
-            }
+            if document.score != old { push(Step(score: old)) }
         }
     }
 
@@ -193,19 +224,11 @@ public final class Instrument: @unchecked Sendable {
     public var canRedo: Bool { lock.withLock { !redoStack.isEmpty } }
 
     public func undo() {
-        change { document in
-            guard let score = undoStack.popLast() else { return }
-            redoStack.append(document.score)
-            document.score = score
-        }
+        change { go(to: &undoStack, from: &redoStack, &$0) }
     }
 
     public func redo() {
-        change { document in
-            guard let score = redoStack.popLast() else { return }
-            undoStack.append(document.score)
-            document.score = score
-        }
+        change { go(to: &redoStack, from: &undoStack, &$0) }
     }
 
     /// Not a step to undo, and undoing keeps it.
@@ -213,8 +236,8 @@ public final class Instrument: @unchecked Sendable {
         change { document in
             let old = document.score.name
             document.score.name = name
-            for i in undoStack.indices where undoStack[i].name == old { undoStack[i].name = name }
-            for i in redoStack.indices where redoStack[i].name == old { redoStack[i].name = name }
+            for i in undoStack.indices where undoStack[i].score.name == old { undoStack[i].score.name = name }
+            for i in redoStack.indices where redoStack[i].score.name == old { redoStack[i].score.name = name }
         }
     }
 

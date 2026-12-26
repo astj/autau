@@ -102,6 +102,20 @@ struct CurveTests {
         #expect(zip(phrase[2000..<count - 4000], classic[2000..<count - 4000]).allSatisfy { abs($0 - $1) < 0.02 })
     }
 
+    /// A fade-in that is longer than the sound, as after making the note shorter.
+    @Test(arguments: engines) func directCanBeShort(_ engine: Renderer.Engine) throws {
+        var score = Score(notes: [Note(position: 960, duration: 30, tone: 57, lyric: "あ", expressions: [.direct: 1]),
+                                  Note(position: 990, duration: 960, tone: 57, lyric: "あ")])
+        score.changePhoneme(0, ofNoteAt: 0) { $0.attackTime = 300 }
+        #expect(try level(render(score, engine), 0.2..<0.6) > 0.01)
+    }
+
+    @Test func drawnSilenceIsSilent() {
+        var curve = DrawnCurve()
+        curve.replace(from: 0, with: [-239, -240, -240, -240, -239, -120, -121, -119], tolerance: 0.49)
+        #expect(curve.values(from: 0, count: 8) == [-239, -240, -240, -240, -239, -120, -121, -119])
+    }
+
     @Test func movedPhrasesSoundTheSame() throws {
         let renderer = Renderer(voicebank: TestData.voicebank)
         let sounds = try [0, 1920, 19200].map { ticks in

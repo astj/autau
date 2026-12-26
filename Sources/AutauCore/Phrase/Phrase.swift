@@ -187,8 +187,9 @@ private extension Phrase.Segment {
         breath = Int(score.value(.breath, of: phoneme.settings))
         modulation = Int(score.value(.modulation, of: phoneme.settings))
         if score.value(.direct, of: phoneme.settings) > 0 {
-            let start = phoneme.envelope[0].x
-            direct = phoneme.envelope.map { .init(x: $0.x - start, y: $0.y / 100) }
+            // Fades that are longer than the sound would put points behind its end.
+            let start = phoneme.envelope[0].x, end = max(start, phoneme.envelope[4].x)
+            direct = phoneme.envelope.map { .init(x: $0.x.clamped(to: start...end) - start, y: $0.y / 100) }
         }
         alias = phoneme.alias
         file = oto.file

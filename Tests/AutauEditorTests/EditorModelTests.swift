@@ -22,6 +22,25 @@ struct EditorModelTests {
         #expect(model.selection.isEmpty)
     }
 
+    @Test func undoingBringsBackHowASongWasSung() {
+        let instrument = Instrument(), model = EditorModel(instrument: instrument)
+        model.openPart(Score(notes: notes))
+        instrument.setWavtool(.simple)
+        let first = instrument.document
+        model.openPart(Score(notes: [notes[0]]), singing: .init(renderer: "CLASSIC", wavtool: "coalesce", usesLyricsAsAliases: true))
+        let second = instrument.document
+        #expect(second.renderer == "CLASSIC" && second.wavtool == "coalesce" && second.usesLyricsAsAliases)
+        model.change { $0.selection = [0]; $0.setVoiceColor("強") }
+        instrument.setWavtool(.convergence)
+        model.undo()
+        // Only the song that came in between has a say in this.
+        #expect(instrument.document.wavtool == "convergence" && instrument.document.score == second.score)
+        model.undo()
+        #expect(instrument.document == first)
+        model.redo()
+        #expect(instrument.document.renderer == "CLASSIC" && instrument.document.usesLyricsAsAliases && instrument.document.score == second.score)
+    }
+
     @Test func partsAreOpenedInOrder() {
         let model = EditorModel(instrument: Instrument())
         model.openPart(Score(tempos: [], notes: notes.reversed()))

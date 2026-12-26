@@ -186,7 +186,7 @@ struct PitchStroke: EditorDrag {
         }
         var result = content
         result.pitchPoint = nil
-        stroke.draw(on: &result.score.pitchDeviation)
+        stroke.draw(on: &result.score.pitchDeviation, tolerance: DrawnCurve.pitchTolerance)
         return result
     }
 }
@@ -224,9 +224,9 @@ struct CurveStroke {
         last = point
     }
 
-    func draw(on curve: inout DrawnCurve) {
+    func draw(on curve: inout DrawnCurve, tolerance: Double) {
         guard let first else { return }
-        curve.replace(from: first * Self.interval, with: values)
+        curve.replace(from: first * Self.interval, with: values, tolerance: tolerance)
     }
 
     private func step(at point: CGPoint) -> Int {

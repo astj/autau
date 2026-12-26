@@ -132,13 +132,16 @@ enum USTX {
                                    volumeLink: value("vol_link", 0))
         }
 
-        // These are for each phoneme of the note. The first one stands for all.
+        // These are for each phoneme of the note. The first one stands for all, but what picks the recording of a consonant
+        // is not for the note's own sound.
         let phonemes = (item["phoneme_expressions"]?.items ?? []).sorted { $0["index"]?.integer ?? 0 < $1["index"]?.integer ?? 0 }
         for phoneme in phonemes {
             guard let abbreviation = phoneme["abbr"]?.text, let value = phoneme["value"]?.number else { continue }
+            let isMain = phoneme["index"]?.integer ?? 0 == 0
             if let expression = expressions[abbreviation] {
+                guard isMain || ![.direct, .toneShift, .alternate].contains(expression) else { continue }
                 note.expressions[expression] = note.expressions[expression] ?? Float(value).clamped(to: expression.range)
-            } else if abbreviation == "clr" {
+            } else if abbreviation == "clr", isMain {
                 note.voiceColor = note.voiceColor ?? color(Int(clamping: Float(value)), of: colors, omissions: &omissions)
             }
         }

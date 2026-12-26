@@ -265,6 +265,15 @@ struct USTXTests {
         #expect(read == score)
     }
 
+    /// What picks the recording of a consonant is not for the note's own sound.
+    @Test func expressionsOfConsonants() throws {
+        let expressions = [("dir", 1), ("shft", 3), ("alt", 2), ("clr", 1), ("gen", 20)].map { "{index: 1, abbr: \($0.0), value: \($0.1)}" }
+        let text = "ustx_version: '0.7'\ntracks:\n- voice_color_names: ['', 強]\nvoice_parts:\n- track_no: 0\n  notes:\n"
+            + "  - {position: 0, duration: 480, tone: 60, lyric: a, phoneme_expressions: [\(expressions.joined(separator: ", "))]}\n"
+        let note = try USTX.parse(Data(text.utf8)).parts[0].notes[0]
+        #expect(note.expressions == [.gender: 20] && note.voiceColor == nil)
+    }
+
     @Test func readsWhatSings() throws {
         let text = "ustx_version: '0.7'\ntracks:\n- phonemizer: OpenUtau.Core.DefaultPhonemizer\n  renderer_settings: {renderer: CLASSIC, resampler: hifisampler, wavtool: ''}\n"
             + "voice_parts:\n- track_no: 0\n  notes:\n  - {position: 0, duration: 480, tone: 60, lyric: a}\n"

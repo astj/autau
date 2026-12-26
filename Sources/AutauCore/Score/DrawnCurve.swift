@@ -23,8 +23,8 @@ public struct DrawnCurve: Codable, Hashable, Sendable {
     public static let range = -1200...1200
     /// Ticks between two values that are drawn.
     public static let interval = PitchCurve.interval
-    /// What drawn values may lose for having fewer points.
-    private static let tolerance = 1.0
+    /// What a drawn pitch may lose for having fewer points.
+    public static let pitchTolerance = 1.0
 
     /// In order, with straight lines between them. Begins and ends with 0, as there is nothing outside.
     public private(set) var points: [Point] = []
@@ -98,17 +98,18 @@ public struct DrawnCurve: Codable, Hashable, Sendable {
     }
 
     /// Draws values from a tick on, `interval` apart. All that is further away than that from them stays as it is.
-    public mutating func replace(from start: Int, with values: [Int]) {
+    /// - Parameter tolerance: what values may lose for having fewer points. Below 0.5 they come out as they were drawn.
+    public mutating func replace(from start: Int, with values: [Int], tolerance: Double = pitchTolerance) {
         guard !values.isEmpty else { return }
         let before = start - Self.interval, after = start + values.count * Self.interval
         var drawn = [Point(tick: before, value: value(at: before))]
         drawn += values.enumerated().map { Point(tick: start + $0 * Self.interval, value: $1.clamped(to: Self.range)) }
         drawn.append(Point(tick: after, value: value(at: after)))
-        self = DrawnCurve(points.prefix { $0.tick < before } + Self.simplified(drawn) + points.drop { $0.tick <= after })
+        self = DrawnCurve(points.prefix { $0.tick < before } + Self.simplified(drawn, tolerance) + points.drop { $0.tick <= after })
     }
 
     /// Leaves out points that are next to the line between those that stay.
-    private static func simplified(_ points: [Point]) -> [Point] {
+    private static func simplified(_ points: [Point], _ tolerance: Double) -> [Point] {
         var isKept = [Bool](repeating: false, count: points.count)
         isKept[0] = true
         isKept[points.count - 1] = true

@@ -405,8 +405,7 @@ public final class EditorModel: ObservableObject {
         } else {
             prepareForSong()
             // In order, as what synthesis says about notes goes by their indices.
-            instrument.setSinging(singing)
-            instrument.setScore(score.limited)
+            instrument.setSong(score.limited, singing: singing)
             openedSongs += 1
             refresh()
         }

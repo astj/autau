@@ -305,7 +305,8 @@ struct LaneStroke: EditorDrag {
             resets ? 0 : layout.value(atY: y, of: expression) - expression.usual
         }
         var result = content
-        stroke.draw(on: &result.score[expression])
+        // Exactly, as only the lowest value of the dynamics is silence.
+        stroke.draw(on: &result.score[expression], tolerance: 0.49)
         return result
     }
 }
