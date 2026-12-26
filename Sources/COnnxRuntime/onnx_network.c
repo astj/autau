@@ -2,9 +2,12 @@
 #include "onnxruntime/onnxruntime_c_api.h"
 
 #include <dlfcn.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 struct aon_network {
     const OrtApi *api;
@@ -34,6 +37,62 @@ static bool ok(const OrtApi *api, OrtStatus *status, char *message, size_t messa
     return false;
 }
 
+// What a run needs comes in large blocks of ever other sizes. malloc of macOS and iOS keeps those for later, which makes
+// for twice the memory; these go back to the system at once.
+
+enum { header_size = 64, smallest_mapping = 1 << 16 };
+
+static void *ORT_API_CALL allocate(OrtAllocator *allocator, size_t size) {
+    (void)allocator;
+    if (size == 0 || size > SIZE_MAX - header_size) return NULL;
+    size += header_size;
+    void *block = NULL;
+    if (size >= smallest_mapping) {
+        block = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (block == MAP_FAILED) return NULL;
+    } else if (posix_memalign(&block, header_size, size) != 0) {
+        return NULL;
+    }
+    *(size_t *)block = size;
+    return (char *)block + header_size;
+}
+
+static void ORT_API_CALL deallocate(OrtAllocator *allocator, void *memory) {
+    (void)allocator;
+    if (!memory) return;
+    void *block = (char *)memory - header_size;
+    size_t size = *(size_t *)block;
+    if (size >= smallest_mapping) {
+        munmap(block, size);
+    } else {
+        free(block);
+    }
+}
+
+static OrtMemoryInfo *allocator_info;
+
+static const OrtMemoryInfo *ORT_API_CALL get_allocator_info(const OrtAllocator *allocator) {
+    (void)allocator;
+    return allocator_info;
+}
+
+/// Has the sessions of the environment, of which a process has one, use the functions above.
+static bool share_allocator(const OrtApi *api, OrtEnv *env, char *message, size_t message_size) {
+    // The runtime may ask for them as long as it is there.
+    static OrtAllocator allocator = {.version = ORT_API_VERSION, .Alloc = allocate, .Free = deallocate, .Info = get_allocator_info, .Reserve = allocate};
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mutex);
+    bool done = allocator_info
+        || ok(api, api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &allocator_info), message, message_size);
+    if (done) {
+        // Fails when another network has done it before.
+        OrtStatus *status = api->RegisterAllocator(env, &allocator);
+        if (status) api->ReleaseStatus(status);
+    }
+    pthread_mutex_unlock(&mutex);
+    return done;
+}
+
 typedef OrtStatus *(ORT_API_CALL *get_name)(const OrtSession *, size_t, OrtAllocator *, char **);
 
 static bool copy_name(aon_network *network, get_name get, OrtAllocator *allocator, char **copy, char *message, size_t message_size) {
@@ -60,10 +119,14 @@ aon_network *aon_create(const void *api_base, const char *model_path, int thread
     bool done = ok(api, api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "autau", &network->env), message, message_size)
         // Official builds of later versions report to Microsoft unless told not to.
         && ok(api, api->DisableTelemetryEvents(network->env), message, message_size)
+        && share_allocator(api, network->env, message, message_size)
         && ok(api, api->CreateSessionOptions(&options), message, message_size)
+        && ok(api, api->AddSessionConfigEntry(options, "session.use_env_allocators", "1"), message, message_size)
         && ok(api, api->SetIntraOpNumThreads(options, threads), message, message_size)
         // It would keep what the longest input needed.
         && ok(api, api->DisableCpuMemArena(options), message, message_size)
+        // From the second input of a length on it would take one block for everything, larger by a third than what is in use.
+        && ok(api, api->DisableMemPattern(options), message, message_size)
         && ok(api, api->CreateSession(network->env, model_path, options, &network->session), message, message_size)
         && ok(api, api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &network->memory), message, message_size)
         && ok(api, api->GetAllocatorWithDefaultOptions(&allocator), message, message_size)

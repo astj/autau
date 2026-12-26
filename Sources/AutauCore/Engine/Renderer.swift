@@ -41,6 +41,9 @@ public final class Renderer: Sendable {
         Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer, engine: engine)
     }
 
+    /// About how many bytes it takes to render a phrase.
+    func memory(for phrase: Phrase) -> Int { Int(phrase.lengthMs / 1000 * Double(engine.bytesPerSecond)) }
+
     /// At the level the engine gives it. Fails when a sample cannot be read or its oto entry leaves nothing of it.
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
         try render(phrase, seed: phrase.seed)

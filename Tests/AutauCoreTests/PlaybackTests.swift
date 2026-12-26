@@ -301,6 +301,17 @@ struct RenderSessionTests {
         #expect(session.status.isFinished)
     }
 
+    @Test(arguments: [0, 40 << 20]) func littleMemoryOnlyTakesTime(bytes: Int) {
+        let score = score(["あ", "か", "さ", "た", "な", "あ", "か", "さ"])
+        func audio(_ session: RenderSession) -> [Float] {
+            session.setScore(score)
+            #expect(session.waitUntilFinished(timeout: 60))
+            return session.mixdown().audio.samples
+        }
+        let usual = audio(RenderSession(renderer: song("plain").renderer))
+        #expect(audio(RenderSession(renderer: song("plain").renderer, availableMemory: { bytes })) == usual)
+    }
+
     @Test func aBrokenFileOnlySilencesItsPhrase() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("autau-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

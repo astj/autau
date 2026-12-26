@@ -6,9 +6,9 @@ import Foundation
 /// synthesized from them in one go.
 struct Worldline {
     /// WORLDLINE-R.
-    static let r = Worldline(hopSize: 441, usesHarmonics: false, longestPhraseMs: 10 * 60 * 1000)
+    static let r = Worldline(hopSize: 441, usesHarmonics: false, longestPhraseMs: 10 * 60 * 1000, bytesPerSecond: 6 << 20)
     /// WORLDLINE-R1.1, which makes the voice from the harmonic part of the samples and the noise on its own.
-    static let r11 = Worldline(hopSize: 220, usesHarmonics: true, longestPhraseMs: 2 * 60 * 1000)
+    static let r11 = Worldline(hopSize: 220, usesHarmonics: true, longestPhraseMs: 2 * 60 * 1000, bytesPerSecond: 18 << 20)
 
     static let sampleRate = 44100
     static let fftSize = 2048
@@ -21,17 +21,19 @@ struct Worldline {
     let frameMs: Double
     /// Whether samples come with their harmonic part.
     let usesHarmonics: Bool
-    /// Memory for a phrase grows with its length: rendering takes about 6 MB for a second with R, and 18 MB with R1.1.
     let longestPhraseMs: Double
+    /// Memory for a phrase grows with its length: this is what a second takes.
+    let bytesPerSecond: Int
     private let config: AnalysisConfig
 
-    private init(hopSize: Int, usesHarmonics: Bool, longestPhraseMs: Double) {
+    private init(hopSize: Int, usesHarmonics: Bool, longestPhraseMs: Double, bytesPerSecond: Int) {
         var config = AnalysisConfig()
         InitAnalysisConfig(&config, Int32(Self.sampleRate), Int32(hopSize), Int32(Self.fftSize))
         self.config = config
         self.hopSize = hopSize
         self.usesHarmonics = usesHarmonics
         self.longestPhraseMs = longestPhraseMs
+        self.bytesPerSecond = bytesPerSecond
         frameMs = config.frame_ms
     }
 
@@ -131,10 +133,14 @@ struct SourceSample {
         (samples.count + (harmonics?.count ?? 0)) * MemoryLayout<Float>.size + f0.count * MemoryLayout<Double>.size
     }
 
+    static func decode(_ file: URL) throws -> [Float] {
+        try WaveFile(contentsOf: file).resampled(to: Worldline.sampleRate).samples
+    }
+
     /// WORLDLINE-R1.1 when there is a separator, and R without one.
     init(contentsOf file: URL, separator: HarmonicSeparator? = nil) throws {
         engine = separator == nil ? .r : .r11
-        samples = try WaveFile(contentsOf: file).resampled(to: Worldline.sampleRate).samples
+        samples = try Self.decode(file)
         peak = samples.lazy.map(abs).max() ?? 0
         harmonics = try separator?.harmonic(of: samples)
         if let frequencies = FrequencyFile(forWav: file) {

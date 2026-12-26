@@ -94,6 +94,12 @@ struct SeparationTests {
     }
 }
 
+/// How much memory a process has left, to be changed by a test.
+private final class Memory: @unchecked Sendable {
+    var bytes: Int?
+    init(_ bytes: Int?) { self.bytes = bytes }
+}
+
 struct SeparationStoreTests {
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("autau-store-\(UUID().uuidString)")
     private static let voice = (0..<1000).map { Float(sin(Double($0) / 10)) }
@@ -133,6 +139,28 @@ struct SeparationStoreTests {
             #expect(again.isNew && again.result == expected)
             #expect(try Data(contentsOf: file) == whole)
         }
+    }
+
+    /// With little of it the pieces are shorter, and what comes of them is only used until there is something better.
+    @Test func fitsTheMemory() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let network = EvenMask(real: 0.5), memory = Memory(260 << 20)
+        let separator = HarmonicSeparator(network: network, store: SeparationStore(folder: folder)) { memory.bytes }
+        let samples = (0..<250_000).map { Float(sin(Double($0) / 10)) }
+        let short = try separator.harmonic(of: samples)
+        #expect(short.count == samples.count && zip(short, samples).allSatisfy { abs($0 - $1 / 2) < 1e-6 })
+        let pieces = network.lengths
+        #expect(pieces.count > 1 && pieces.allSatisfy { $0 <= 160 })
+        _ = try separator.harmonic(of: samples)
+        #expect(network.lengths == pieces)
+        memory.bytes = nil
+        _ = try separator.harmonic(of: samples)
+        #expect(network.lengths == pieces + [512])
+        // Now that it is there, no memory is needed.
+        memory.bytes = 0
+        _ = try separator.harmonic(of: samples)
+        #expect(network.lengths == pieces + [512])
+        #expect(throws: HarmonicSeparator.Failure.notEnoughMemory) { try separator.harmonic(of: samples.reversed()) }
     }
 
     @Test func dropsTheOldest() throws {

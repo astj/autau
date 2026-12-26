@@ -17,6 +17,8 @@ public final class HarmonicSeparator: Sendable {
     public enum Failure: Error {
         /// The network did not return what it should.
         case badMask
+        /// The process would be stopped for what the network takes.
+        case notEnoughMemory
     }
 
     static let fftSize = 2048
@@ -32,20 +34,37 @@ public final class HarmonicSeparator: Sendable {
     private let store: SeparationStore?
     private let lock = NSLock()
     private let longestPiece: Int
+    private let availableMemory: @Sendable () -> Int?
 
-    /// - Parameter store: for the results.
-    public convenience init(network: any SeparationNetwork, store: SeparationStore? = nil) {
-        // 6.3 s, for which it takes some 450 MB. OpenUtau always takes the whole file at once, and so does this with the
+    /// - Parameters:
+    ///   - store: for the results.
+    ///   - availableMemory: how many bytes the process may still use; nil without a limit.
+    public convenience init(network: any SeparationNetwork, store: SeparationStore? = nil,
+                            availableMemory: @escaping @Sendable () -> Int? = ProcessMemory.available) {
+        // 6.3 s, for which it takes some 500 MB. OpenUtau always takes the whole file at once, and so does this with the
         // usual ones. The network goes by all it hears, so pieces make a difference, mostly in consonants.
-        self.init(network: network, store: store, longestPiece: Self.samples(inFrames: 17 * Self.frameStep))
+        self.init(network: network, store: store, longestPiece: Self.samples(inFrames: 17 * Self.frameStep), availableMemory: availableMemory)
     }
 
     /// - Parameter longestPiece: how many samples to give the network at a time; longer recordings are split.
-    init(network: any SeparationNetwork, store: SeparationStore? = nil, longestPiece: Int) {
+    init(network: any SeparationNetwork, store: SeparationStore? = nil, longestPiece: Int,
+         availableMemory: @escaping @Sendable () -> Int? = ProcessMemory.available) {
         precondition(longestPiece >= 3 * Self.context)
         self.network = network
         self.store = store
         self.longestPiece = longestPiece
+        self.availableMemory = availableMemory
+    }
+
+    /// What the network takes, with its weights and something to spare for the rest of the program.
+    static func memory(forFrames frames: Int) -> Int { (130 << 20) + frames * (800 << 10) }
+
+    /// Where there is not enough memory for the usual pieces: 1.8 s.
+    private static let shortPiece = samples(inFrames: 5 * frameStep)
+
+    /// Finds the harmonic part of a file for the store, if it is not there.
+    public func prepare(_ file: URL) throws {
+        _ = try harmonic(of: SourceSample.decode(file))
     }
 
     /// The most samples that make for that many frames.
@@ -53,24 +72,34 @@ public final class HarmonicSeparator: Sendable {
 
     /// As many samples as were given, at 44.1 kHz. The noise is what is left of them.
     func harmonic(of samples: [Float]) throws -> [Float] {
-        try store?.harmonic(of: samples) { try findHarmonic(of: samples) } ?? findHarmonic(of: samples)
+        do {
+            return try kept("", samples) { try findHarmonic(of: samples, longestPiece: longestPiece) }
+        } catch Failure.notEnoughMemory where min(samples.count, longestPiece) > Self.shortPiece {
+            // Kept apart, for the better one to take its place as soon as there is one.
+            return try kept("-short", samples) { try findHarmonic(of: samples, longestPiece: Self.shortPiece) }
+        }
     }
 
-    private func findHarmonic(of samples: [Float]) throws -> [Float] {
-        guard samples.count > longestPiece else { return try separate(samples) }
+    private func kept(_ kind: String, _ samples: [Float], make: () throws -> [Float]) throws -> [Float] {
+        try store?.harmonic(of: samples, kind: kind, make: make) ?? make()
+    }
+
+    private func findHarmonic(of samples: [Float], longestPiece: Int) throws -> [Float] {
+        guard samples.count > longestPiece else { return try lock.withLock { try separate(samples) } }
         let step = (longestPiece - 2 * Self.context) / Self.hopSize * Self.hopSize
         var result: [Float] = []
         result.reserveCapacity(samples.count)
         while result.count < samples.count {
             let from = max(0, result.count - Self.context)
             let to = min(samples.count, result.count + step + Self.context)
-            let piece = try separate(Array(samples[from..<to]))
+            let piece = try lock.withLock { try separate(Array(samples[from..<to])) }
             let end = to == samples.count ? to : result.count + step
             result += piece[result.count - from..<end - from]
         }
         return result
     }
 
+    /// With the lock held, also for what is besides the network: that is some 40 MB for each thread.
     private func separate(_ samples: [Float]) throws -> [Float] {
         let (size, hop, bins, window) = (Self.fftSize, Self.hopSize, Self.bins, Self.window)
         let half = size / 2
@@ -81,6 +110,7 @@ public final class HarmonicSeparator: Sendable {
         let left = padding / 2 / hop * hop
         let frames = 1 + (samples.count + padding) / hop
         let start = half + left
+        guard availableMemory().map({ $0 >= Self.memory(forFrames: frames) }) ?? true else { throw Failure.notEnoughMemory }
         var padded = [Double](repeating: 0, count: samples.count + padding + size)
         for i in samples.indices { padded[start + i] = Double(samples[i]) }
 
@@ -103,7 +133,7 @@ public final class HarmonicSeparator: Sendable {
         }
         for i in spectrum.indices { spectrum[i] = Float(exact[i]) }
 
-        let mask = try lock.withLock { try network.mask(for: spectrum, frames: frames) }
+        let mask = try network.mask(for: spectrum, frames: frames)
         guard mask.count == spectrum.count, mask.allSatisfy(\.isFinite) else { throw Failure.badMask }
 
         var sum = [Double](repeating: 0, count: padded.count)

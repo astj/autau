@@ -20,8 +20,9 @@ public final class SeparationStore: Sendable {
     }
 
     /// The part that is kept for these samples, or else what `make` finds.
-    func harmonic(of samples: [Float], make: () throws -> [Float]) rethrows -> [Float] {
-        let file = folder.appendingPathComponent("\(Self.version)-\(samples.count)-\(String(Self.hash(samples), radix: 16))")
+    /// - Parameter kind: for a file name; tells results of different ways apart.
+    func harmonic(of samples: [Float], kind: String = "", make: () throws -> [Float]) rethrows -> [Float] {
+        let file = folder.appendingPathComponent("\(Self.version)-\(samples.count)-\(String(Self.hash(samples), radix: 16))\(kind)")
             .appendingPathExtension(Self.fileExtension)
         if let kept = Self.read(file, count: samples.count) {
             // What was used last goes last.
