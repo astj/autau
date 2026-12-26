@@ -26,9 +26,9 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams", from: "6.4.0"),
         // The synthesis engine of OpenUtau.
-        .package(url: "https://github.com/astj/worldline-kit", revision: "059d2e30cf64283274855f9ba12cc97fecb6122a"),
+        .package(url: "https://github.com/astj/worldline-kit", revision: "537440b3fe876ef8598319cb5188573ada72d9ca"),
         // The wavtools of OpenUtau's CLASSIC renderer, and Hifisampler.
-        .package(url: "https://github.com/astj/ou-classic-kit", revision: "9966996442a9893e067513835515f612da741b08"),
+        .package(url: "https://github.com/astj/ou-classic-kit", revision: "0b4115f841e561389927b940fe7b46467e2b9075"),
     ],
     targets: [
         // What runs on the audio thread.

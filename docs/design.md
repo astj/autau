@@ -93,7 +93,7 @@ Logic Pro
 
 WORLDLINE の素材の切り出し、伸縮、クロスフェードと合成（R / R1.1 のフレーズと CLASSIC の音符）は worldline-kit の `CPhrase` にあり、Swift の `PhraseSynthesizer` がそれを呼ぶ。分析結果のキャッシュ、音源の読み込みと F0 は Swift に残る。差し替える前の Swift と 1 ビットも違わない（テスト用の 29 曲を R、R1.1（代わりの分離ネットワーク）、CLASSIC の `simple` と `convergence` で比較。確認済み、Linux。Mac と iPad は要実機確認）。
 
-CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は C++ のパッケージ [ou-classic-kit](https://github.com/astj/ou-classic-kit) に、分離モデルの前後の計算は worldline-kit の `CSeparation` にある。Swift はネットワークを動かし、メモリを見るところを受け持つ。差し替える前の Swift と同じ結果になる（確認済み、Linux）。Mac（arm64）では、本物の音源の 29 音の曲を R、R1.1、CLASSIC の全部の組み合わせで歌わせ、違いは 16 bit で 1 段階まで（確認済み）。Mac の部品、iPad のアプリと拡張も組み立てて動く（確認済み、拡張はシミュレータ）。
+CLASSIC の wavtool と、Hifisampler のネットワーク以外の計算は C++ のパッケージ [ou-classic-kit](https://github.com/astj/ou-classic-kit) に、分離モデルの前後の計算は worldline-kit の `CSeparation` にある。Swift はネットワークを動かし、メモリを見るところを受け持つ。差し替える前の Swift と同じ結果になる（確認済み、Linux）。Mac（arm64）では、本物の音源の 29 音の曲を R、R1.1、CLASSIC の全部の組み合わせで歌わせ、違いは 16 bit で 1 段階まで（確認済み）。その後 worldline-kit が、フレーズの最後のフレームにも `g` と `B` を効かせるようになった（OpenUtau と同じ）。そのため、これらを付けたフレーズは終わりの約 7 ms が変わる。Mac の部品、iPad のアプリと拡張も組み立てて動く（確認済み、拡張はシミュレータ）。
 
 合成方式は **WORLDLINE-R（1.0）** から始めた。R1.1 と R2 は音質面の後継だが、ONNX モデルが必要になる（R1.1 は 10 章）。
 

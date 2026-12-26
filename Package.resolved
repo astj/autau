@@ -1,12 +1,12 @@
 {
-  "originHash" : "331b27d66a9553bca594e87919fa755d2c62d082a2c45ccace185c2d31f1ddf3",
+  "originHash" : "cdc24404c61e08d5dd00118f3fd7bb63718888dd862765bd16714f2fe629504f",
   "pins" : [
     {
       "identity" : "ou-classic-kit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/astj/ou-classic-kit",
       "state" : {
-        "revision" : "9966996442a9893e067513835515f612da741b08"
+        "revision" : "0b4115f841e561389927b940fe7b46467e2b9075"
       }
     },
     {
@@ -14,7 +14,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/astj/worldline-kit",
       "state" : {
-        "revision" : "059d2e30cf64283274855f9ba12cc97fecb6122a"
+        "revision" : "537440b3fe876ef8598319cb5188573ada72d9ca"
       }
     },
     {
