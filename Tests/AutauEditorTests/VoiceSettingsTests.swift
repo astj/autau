@@ -35,6 +35,20 @@ struct VoiceSettingsTests {
         #expect(content.value(of: .gender) == 10)
     }
 
+    @Test func voiceColor() {
+        var content = content
+        content.setVoiceColor("強")
+        #expect(content.score.voiceColor == "強" && content.isVoiceColorSet)
+        content.selection = [1]
+        #expect(content.voiceColor == "強" && !content.isVoiceColorSet)
+        content.setVoiceColor("")
+        #expect(content.voiceColor == "" && content.isVoiceColorSet && content.score.notes.map(\.voiceColor) == [nil, ""])
+        content.setVoiceColor(nil)
+        content.selection = []
+        content.setVoiceColor(nil)
+        #expect(content.score == self.content.score)
+    }
+
     @Test func vibrato() {
         var content = content
         content.selection = [1]

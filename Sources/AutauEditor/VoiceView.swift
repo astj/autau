@@ -15,8 +15,16 @@ struct VoiceView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(content.selection.isEmpty ? "音符のプロパティ（曲全体）" : "音符のプロパティ（選択中の \(content.selection.count) 音）").font(.headline)
                 Text("名前をタップすると、説明が出ます。").font(.caption).foregroundColor(.secondary)
-                ForEach(Self.expressions.filter { model.status.renderer.expressions.contains($0.expression) }, id: \.expression) { item in
-                    ValueRow(label: item.label, range: item.expression.range, value: content.value(of: item.expression),
+                let choices = model.status.choices
+                if !choices.colors.isEmpty {
+                    ColorRow(colors: choices.colors, color: content.voiceColor,
+                             reset: content.isVoiceColorSet ? { model.change { $0.setVoiceColor(nil) } } : nil) { color in
+                        model.change { $0.setVoiceColor(color) }
+                    }
+                }
+                ForEach(Self.expressions.filter { model.status.renderer.expressions.contains($0.expression) || choices.expressions[$0.expression] != nil },
+                        id: \.expression) { item in
+                    ValueRow(label: item.label, range: choices.expressions[item.expression] ?? item.expression.range, value: content.value(of: item.expression),
                              reset: content.isSet(item.expression) ? { model.change { $0.set(nil, for: item.expression) } } : nil) { value in
                         model.change { $0.set(value, for: item.expression) }
                     }
@@ -44,6 +52,8 @@ struct VoiceView: View {
     }
 
     private static let expressions: [(expression: NoteExpression, label: ValueLabel)] = [
+        (.toneShift, .init("tone shift", "SHFT / 半音", "音の高さごとに録音がある音源で、何半音ずらした高さの録音を使うか。歌う高さは変わりません。")),
+        (.alternate, .init("alternate", "ALT", "「か2」のように番号の付いた録音がある音源で、何番を使うか。0 で番号のないものを使います。")),
         (.volume, .init("音量", "VOL", "音符の音の大きさ。100 が標準です。")),
         (.velocity, .init("子音速度", "VEL", "子音の速さ。100 が標準で、大きいほど子音が短く、小さいほど長くなります。")),
         (.attack, .init("attack", "ATK", "音の出だしの大きさ。100 が標準で、大きいほど出だしが強く、小さいほど弱くなります。")),
@@ -84,6 +94,63 @@ private extension VibratoValue {
     }
 }
 
+/// The name of a value, which shows what it means when it is tapped.
+private struct ExplainedRow<Content: View>: View {
+    var label: ValueLabel
+    var reset: (() -> Void)?
+    @ViewBuilder var content: Content
+    @State private var isExplained = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                // An iPad shows no help for what is touched.
+                Button { isExplained.toggle() } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(label.name).foregroundColor(.primary)
+                        Text(label.note).font(.caption2).foregroundColor(.secondary)
+                    }
+                    .frame(width: 140, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(label.explanation)
+                .accessibilityLabel("\(label.name)の説明")
+                content
+                Button { reset?() } label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("\(label.name)を元に戻す")
+                    .opacity(reset == nil ? 0 : 1)
+                    .disabled(reset == nil)
+            }
+            if isExplained {
+                Text(label.explanation).font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct ColorRow: View {
+    var colors: [String]
+    var color: String
+    var reset: (() -> Void)?
+    var set: (String) -> Void
+
+    private static let label = ValueLabel("voice color", "CLR", "「強」「囁」のように、声の表情ごとに録音がある音源で、どれを使うか。その表情にない音は、標準の録音で歌います。")
+
+    var body: some View {
+        ExplainedRow(label: Self.label, reset: reset) {
+            Picker(Self.label.name, selection: Binding(get: { colors.contains(color) ? color : "" }, set: set)) {
+                ForEach(colors, id: \.self) { Text($0.isEmpty ? "標準" : $0).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// A slider that changes the song when it is let go, so that each drag is one step to undo.
 private struct ValueRow: View {
     var label: ValueLabel
@@ -94,32 +161,9 @@ private struct ValueRow: View {
     @State private var isHeld = false
     /// While the slider is held.
     @State private var held: Float?
-    @State private var isExplained = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            row
-            if isExplained {
-                Text(label.explanation).font(.caption).foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var row: some View {
-        HStack(spacing: 10) {
-            // An iPad shows no help for what is touched.
-            Button { isExplained.toggle() } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(label.name).foregroundColor(.primary)
-                    Text(label.note).font(.caption2).foregroundColor(.secondary)
-                }
-                .frame(width: 140, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(label.explanation)
-            .accessibilityLabel("\(label.name)の説明")
+        ExplainedRow(label: label, reset: reset) {
             Slider(value: Binding(get: { held ?? value }, set: { move(to: $0.rounded()) }), in: range) {
                 Text(label.name)
             } onEditingChanged: { isEditing in
@@ -131,11 +175,6 @@ private struct ValueRow: View {
             .labelsHidden()
             .accessibilityHint(label.explanation)
             Text(String(format: "%.0f", held ?? value)).monospacedDigit().frame(width: 40, alignment: .trailing)
-            Button { reset?() } label: { Image(systemName: "arrow.counterclockwise") }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("\(label.name)を元に戻す")
-                .opacity(reset == nil ? 0 : 1)
-                .disabled(reset == nil)
         }
     }
 

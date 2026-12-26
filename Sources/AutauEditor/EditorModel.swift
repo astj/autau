@@ -19,6 +19,7 @@ public final class EditorModel: ObservableObject {
     struct Status: Equatable {
         var voicebank = "なし"
         var isVoicebankMissing = false
+        var choices = VoiceChoices()
         var renderer = Instrument.RendererName.usual
         /// The one that the song asks for, when it does not work here.
         var missingRenderer: String?
@@ -122,7 +123,9 @@ public final class EditorModel: ObservableObject {
         switch instrument.voicebank {
         case .none: status.isVoicebankMissing = true
         case .loading: status.voicebank = "読み込み中…"
-        case .loaded(let voicebank): status.voicebank = voicebank.name
+        case .loaded(let voicebank):
+            status.voicebank = voicebank.name
+            status.choices = VoiceChoices(voicebank)
         case .failed(let error):
             status.voicebank = "読めません"
             status.isVoicebankMissing = true

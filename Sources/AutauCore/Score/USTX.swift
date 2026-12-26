@@ -22,13 +22,19 @@ enum USTX {
             tempos = [TempoChange(position: 0, bpm: project["bpm"]?.number ?? 120)]
         }
 
+        let tracks = project["tracks"]?.items ?? []
+        func track(_ number: Int) -> YAML { tracks.indices.contains(number) ? tracks[number] : .null }
+        /// What the numbers of voice colors stand for.
+        func colors(of number: Int) -> [String] { (track(number)["voice_color_names"]?.items ?? []).map { $0.text ?? "" } }
+
         var omissions: Set<SongFile.Omission> = []
         var notes: [Int: [Note]] = [:]
         var drawn: [Int: [PitchDeviation.Point]] = [:]
         for part in project["voice_parts"]?.items ?? [] {
             let start = part["position"]?.integer ?? 0
+            let number = part["track_no"]?.integer ?? 0
             for item in part["notes"]?.items ?? [] {
-                notes[part["track_no"]?.integer ?? 0, default: []].append(note(from: item, start: start, isOld: isBefore(5), omissions: &omissions))
+                notes[number, default: []].append(note(from: item, start: start, isOld: isBefore(5), colors: colors(of: number), omissions: &omissions))
             }
             for curve in part["curves"]?.items ?? [] where curve["ys"]?.items.contains(where: { $0.number ?? 0 != 0 }) == true {
                 guard curve["abbr"]?.text == "pitd" else {
@@ -39,21 +45,23 @@ enum USTX {
                     PitchDeviation.Point(tick: start + (x.integer ?? 0), cents: y.integer ?? 0)
                 }
                 // Ends each part's curve before that of the next one.
-                drawn[part["track_no"]?.integer ?? 0, default: []] += PitchDeviation(points).points
+                drawn[number, default: []] += PitchDeviation(points).points
             }
         }
 
         // What OpenUtau calls a project that was given no name.
         let name = project["name"]?.text.flatMap { $0 == "New Project" ? nil : $0 } ?? ""
-        let tracks = project["tracks"]?.items ?? []
         let parts = notes.sorted { $0.key < $1.key }.map { number, trackNotes in
-            let track = tracks.indices.contains(number) ? tracks[number] : .null
+            let track = track(number)
             var score = Score(name: notes.count == 1 ? name : track["track_name"]?.text ?? "", tempos: tempos,
                               notes: trackNotes.sorted { $0.position < $1.position }, pitchDeviation: PitchDeviation(drawn[number] ?? []))
             let ofTrack = (track["track_expressions"]?.items ?? []).compactMap { item in item["abbr"]?.text.map { ($0, item) } }
             for (abbreviation, descriptor) in (project["expressions"]?.entries ?? [:]).map({ ($0.key, $0.value) }) + ofTrack {
-                guard let expression = expressions[abbreviation],
-                      let value = descriptor["custom_default_value"]?.number ?? descriptor["default_value"]?.number else { continue }
+                guard let value = descriptor["custom_default_value"]?.number ?? descriptor["default_value"]?.number else { continue }
+                if abbreviation == "clr" {
+                    score.voiceColor = color(Int(clamping: Float(value)), of: colors(of: number), omissions: &omissions) ?? ""
+                }
+                guard let expression = expressions[abbreviation] else { continue }
                 // OpenUtau's usual breath is 0, which stands for no change.
                 let usual = expression == .breath ? 0 : expression.defaultValue
                 score.defaultExpressions[expression] = Float(value) == usual ? nil : Float(value).clamped(to: expression.range)
@@ -65,10 +73,16 @@ enum USTX {
 
     private static let expressions: [String: NoteExpression] = [
         "vel": .velocity, "vol": .volume, "atk": .attack, "acc": .attack, "dec": .decay, "mod": .modulation,
-        "gen": .gender, "bre": .breath, "lpf": .lowpass, "norm": .normalize,
+        "gen": .gender, "bre": .breath, "lpf": .lowpass, "norm": .normalize, "shft": .toneShift, "alt": .alternate,
     ]
 
-    private static func note(from item: YAML, start: Int, isOld: Bool, omissions: inout Set<SongFile.Omission>) -> Note {
+    private static func color(_ index: Int, of colors: [String], omissions: inout Set<SongFile.Omission>) -> String? {
+        if colors.indices.contains(index) { return colors[index] }
+        if index != 0 { omissions.insert(.voiceColor) }
+        return nil
+    }
+
+    private static func note(from item: YAML, start: Int, isOld: Bool, colors: [String], omissions: inout Set<SongFile.Omission>) -> Note {
         var lyric = item["lyric"]?.text ?? ""
         if isOld, lyric.hasPrefix("...") {
             lyric = lyric.replacingOccurrences(of: "...", with: "+")
@@ -103,8 +117,8 @@ enum USTX {
             guard let abbreviation = phoneme["abbr"]?.text, let value = phoneme["value"]?.number else { continue }
             if let expression = expressions[abbreviation] {
                 note.expressions[expression] = note.expressions[expression] ?? Float(value).clamped(to: expression.range)
-            } else if abbreviation == "clr", value != 0 {
-                omissions.insert(.voiceColor)
+            } else if abbreviation == "clr" {
+                note.voiceColor = note.voiceColor ?? color(Int(clamping: Float(value)), of: colors, omissions: &omissions)
             }
         }
         if item["phoneme_overrides"]?.items.isEmpty == false {

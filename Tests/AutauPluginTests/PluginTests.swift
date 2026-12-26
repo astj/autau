@@ -195,7 +195,7 @@ struct PluginTests {
         instrument.setScore(Sample.score)
         let state = try instrument.savedState()
         #expect(throws: (any Error).self) { try instrument.restore(Data("{}".utf8)) }
-        #expect(throws: Instrument.RestoreError.self) { try instrument.restore(Data(#"{"version":3}"#.utf8)) }
+        #expect(throws: Instrument.RestoreError.self) { try instrument.restore(Data(#"{"version":4}"#.utf8)) }
         #expect(instrument.document.score == Sample.score)
         try instrument.restore(state)
     }
@@ -332,13 +332,14 @@ struct PluginTests {
         #expect(audio(instrument) == tones)
     }
 
-    @Test func readsVersion1() throws {
+    @Test func readsEarlierVersions() throws {
         var document = Instrument.Document()
         document.score = Sample.score
         document.score.defaultExpressions[.breath] = 20
         let state = String(decoding: try Instrument.savedState(of: document), as: UTF8.self)
-        let old = state.replacingOccurrences(of: #""version":2"#, with: #""version":1"#)
-        #expect(old != state)
+        // The song's voice color came with version 3.
+        let old = state.replacingOccurrences(of: #""version":3"#, with: #""version":1"#).replacingOccurrences(of: #""voiceColor":"","#, with: "")
+        #expect(old.contains(#""version":1"#) && !old.contains("voiceColor"))
         #expect(try Instrument.document(fromSavedState: Data(old.utf8)) == document)
     }
 

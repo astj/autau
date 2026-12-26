@@ -42,6 +42,22 @@ extension Vibrato {
     }
 }
 
+/// What a voicebank lets notes choose from.
+struct VoiceChoices: Equatable {
+    /// Empty when there is only one.
+    var colors: [String] = []
+    /// With the values that make a difference.
+    var expressions: [NoteExpression: ClosedRange<Float>] = [:]
+
+    init() {}
+
+    init(_ voicebank: Voicebank) {
+        colors = voicebank.voiceColors.count > 1 ? voicebank.voiceColors : []
+        if voicebank.hasPitches { expressions[.toneShift] = NoteExpression.toneShift.range }
+        if voicebank.alternateCount > 0 { expressions[.alternate] = 0...Float(voicebank.alternateCount) }
+    }
+}
+
 /// How notes are sung: the selected ones or, with none selected, all that have nothing of their own.
 extension EditorContent {
     private var selected: [Int] { selection.filter(score.notes.indices.contains) }
@@ -68,6 +84,21 @@ extension EditorContent {
         for index in selected {
             score.notes[index].expressions[expression] = value
         }
+    }
+
+    /// Of the first selected note, or of the song.
+    var voiceColor: String { selected.first.flatMap { score.notes[$0].voiceColor } ?? score.voiceColor }
+
+    var isVoiceColorSet: Bool {
+        let selected = selected
+        return selected.isEmpty ? !score.voiceColor.isEmpty : selected.contains { score.notes[$0].voiceColor != nil }
+    }
+
+    /// - Parameter color: nil for that of the song, and for the main one of the song.
+    mutating func setVoiceColor(_ color: String?) {
+        let selected = selected
+        if selected.isEmpty { score.voiceColor = color ?? "" }
+        for index in selected { score.notes[index].voiceColor = color }
     }
 
     /// Of the first selected note; nil without one.

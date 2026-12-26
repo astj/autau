@@ -72,6 +72,38 @@ struct VoicebankTests {
         #expect(bank.oto(lyric: "い", tone: 60, color: "弱")?.offset == 3, "falls back to the main bank")
     }
 
+    /// Maps for voice colors as presamp has them, whose names go behind the aliases.
+    @Test func listsWhatNotesCanChooseFrom() throws {
+        let oto = "a.wav=あ,1\na.wav=あ2,2\na.wav=あ強_high,3\na.wav=あ3強_high,4\na.wav=い99,5\na.wav=う7,6\n"
+        let bank = try voicebank(["prefix/強.map": sjis("C4\t\t\nC5\t\t_high\n"), "prefix.map": sjis("C4\t\t\n"), "oto.ini": sjis(oto), "a.wav": nil])
+        #expect(bank.voiceColors == ["", "強"] && bank.hasPitches && bank.alternateCount == 3)
+        #expect(bank.oto(lyric: "あ", tone: 72, color: "強")?.offset == 3)
+        let plain = try voicebank(["oto.ini": sjis("a.wav=あ,1\n"), "a.wav": nil])
+        #expect(plain.voiceColors == [""] && !plain.hasPitches && plain.alternateCount == 0)
+    }
+
+    /// か and さ in two colors, one of which has no consonants to put in between.
+    @Test func notesChooseSounds() throws {
+        let oto = ["か", "さ", "a s", "か強", "さ強", "か2", "a s2", "さ_F4"].map { "a.wav=\($0),0,10,-90,10,5\n" }.joined()
+        let bank = try voicebank(["prefix/強.map": sjis("C4\t\t\n"), "prefix.map": sjis("C4\t\t\nF4\t\t_F4\n"), "oto.ini": sjis(oto), "a.wav": nil])
+        func aliases(_ change: (inout Score) -> Void, _ phonemizer: any Phonemizer = JapanesePhonemizer()) -> [String] {
+            var score = Score(notes: [Note(position: 480, duration: 480, tone: 60, lyric: "か"), Note(position: 960, duration: 480, tone: 60, lyric: "さ")])
+            change(&score)
+            let axis = TimeAxis(tempos: score.tempos)
+            return Phoneme.build(score: score, layout: NoteLayout.build(score.notes, timeAxis: axis), timeAxis: axis,
+                                 voicebank: bank, phonemizer: phonemizer).map(\.alias)
+        }
+        #expect(aliases { _ in } == ["か", "a s", "さ"])
+        #expect(aliases { $0.notes[1].voiceColor = "強" } == ["か", "a s", "さ強"])
+        #expect(aliases { $0.voiceColor = "強" } == ["か強", "さ強"])
+        #expect(aliases { $0.voiceColor = "強"; $0.notes[0].voiceColor = "" } == ["か", "a s", "さ強"])
+        #expect(aliases { $0.voiceColor = "なし" } == ["か", "a s", "さ"], "colors of another voicebank")
+        #expect(aliases { $0.notes[1].expressions[.toneShift] = 5 } == ["か", "a s", "さ_F4"])
+        #expect(aliases { $0.notes[0].expressions[.alternate] = 2 } == ["か2", "a s", "さ"])
+        #expect(aliases { $0.defaultExpressions[.alternate] = 2 } == ["か2", "a s2", "さ"])
+        #expect(aliases({ $0.voiceColor = "強"; $0.notes[1].expressions[.toneShift] = 5 }, LyricPhonemizer()) == ["か強", "さ_F4"])
+    }
+
     @Test func missingFolderIsAnError() {
         #expect(throws: (any Error).self) { try Voicebank(directory: URL(fileURLWithPath: "/nonexistent")) }
     }

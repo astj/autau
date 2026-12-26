@@ -15,6 +15,12 @@ public struct Voicebank: Sendable {
     /// Every usable alias, in file order.
     public private(set) var otos: [Oto] = []
     public private(set) var subbanks: [Subbank] = []
+    /// In the order of OpenUtau, which has the main one, "", first.
+    public private(set) var voiceColors: [String] = []
+    /// Whether any of the colors has other sounds for other pitches.
+    public private(set) var hasPitches = false
+    /// The highest number that sounds have behind their name where there is one without, as in "か" and "か2"; 0 without any.
+    public private(set) var alternateCount = 0
     /// Lines and files that could not be used, for showing to the user.
     public private(set) var problems: [String] = []
 
@@ -82,7 +88,18 @@ public struct Voicebank: Sendable {
         for oto in otos where otoByAlias[oto.alias] == nil {
             otoByAlias[oto.alias] = oto
         }
+        voiceColors = Set(subbanks.map(\.color)).sorted()
+        hasPitches = Dictionary(grouping: subbanks, by: \.color).values.contains { $0.count > 1 }
+        let phonetics = Set(otos.map(\.phonetic))
+        for name in phonetics where name.last?.isASCII == true && name.last!.isNumber {
+            let digits = name.reversed().prefix { $0.isASCII && $0.isNumber }.count
+            if let number = Int(name.suffix(digits)), Self.alternates.contains(number), phonetics.contains(String(name.dropLast(digits))) {
+                alternateCount = max(alternateCount, number)
+            }
+        }
     }
+
+    private static let alternates = 1...Int(NoteExpression.alternate.range.upperBound)
 
     // MARK: Lookup
 

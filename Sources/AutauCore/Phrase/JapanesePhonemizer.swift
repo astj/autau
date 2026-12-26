@@ -38,7 +38,7 @@ public struct JapanesePhonemizer: Phonemizer {
         let presamp = context.voicebank.presamp
         let lyric = lyric(of: note, presamp)
         let initial = "-\(presamp.vcvPad)\(lyric)"
-        func first(_ tests: [String]) -> String? { find(tests, for: note, in: context.voicebank)?.alias }
+        func first(_ tests: [String]) -> String? { find(tests, for: note, in: context)?.alias }
 
         if note.hint != nil {
             return (first([lyric]) ?? lyric, false, false)
@@ -110,7 +110,7 @@ public struct JapanesePhonemizer: Phonemizer {
         guard !oto.alias.contains(presamp.vcvPad),
               let consonant = presamp.sound(of: presamp.bareLyric(lyric(of: note, presamp)))?.consonant,
               !presamp.priorities.contains(consonant),
-              let found = find(["-\(presamp.vcvPad)\(consonant)"], for: note, in: context.voicebank, inColorOnly: true) else { return nil }
+              let found = find(["-\(presamp.vcvPad)\(consonant)"], for: note, in: context, isAround: true) else { return nil }
         var length = max(Self.minimumLength, Double(ticks(oto.preutter, before: note.end, context.timeAxis)) * note.consonantStretch)
         if let previous = context.previous {
             length = min(length, Double(context.followsPrevious ? previous.duration / 2 : note.position - previous.end))
@@ -122,8 +122,7 @@ public struct JapanesePhonemizer: Phonemizer {
     /// "a k" at the end of an "あ" that leads into a "か".
     private func trailingConsonant(_ context: PhonemizerContext) -> PhonemizedAlias? {
         let note = context.note
-        let voicebank = context.voicebank
-        let presamp = voicebank.presamp
+        let presamp = context.voicebank.presamp
         guard context.leadsIntoNext, let next = context.next, next.hint == nil else { return nil }
         // Measured at the start of the song, as OpenUtau does.
         if !presamp.needsVC, context.timeAxis.milliseconds(atTick: note.duration) < 100 {
@@ -137,23 +136,23 @@ public struct JapanesePhonemizer: Phonemizer {
             let joined = glottalVCV(nextLyric, after: vowel, presamp)
             let others = glottalKana(nextLyric, presamp) + ["-\(presamp.vcvPad)\(lyric(of: note, presamp))", nextLyric, vowelKana(in: nextLyric)]
             guard nextLyric != Self.glottalStop,
-                  find(joined + others, for: next, in: voicebank)?.alias.contains("\(vowel)\(presamp.vcvPad)") != true else { return nil }
+                  find(joined + others, for: next, in: context)?.alias.contains("\(vowel)\(presamp.vcvPad)") != true else { return nil }
             tests = ["\(vowel)\(presamp.vcPad)\(Self.glottalStop)"]
         } else {
             let bare = presamp.bareLyric(nextLyric)
             guard let sound = presamp.sound(of: bare), let consonant = sound.consonant else { return nil }
             if !sound.isPriority,
-               let oto = find(["\(vowel)\(presamp.vcvPad)\(bare)", "\(vowel)\(presamp.vcPad)\(bare)", bare], for: next, in: voicebank),
+               let oto = find(["\(vowel)\(presamp.vcvPad)\(bare)", "\(vowel)\(presamp.vcPad)\(bare)", bare], for: next, in: context),
                isJoined(oto.alias, presamp) {
                 return nil
             }
             tests = [consonant, Self.substitutes[consonant]].compactMap { $0 }.map { "\(vowel)\(presamp.vcPad)\($0)" }
         }
-        guard let found = find(tests, for: note, in: voicebank, inColorOnly: true) else { return nil }
+        guard let found = find(tests, for: note, in: context, isAround: true) else { return nil }
 
         // It lasts until the next sound starts.
         var length = 120.0
-        if let oto = voicebank.oto(lyric: nextLyric, tone: next.tone) {
+        if let oto = context.oto(lyric: nextLyric, for: next, alternate: 0) {
             length = Double(ticks(oto.preutter - min(0, oto.overlap), before: note.end, context.timeAxis))
         }
         length = min(Double(note.duration / 2), max(Self.minimumLength, length * next.consonantStretch))
@@ -200,10 +199,11 @@ public struct JapanesePhonemizer: Phonemizer {
 
     // MARK: Lookup
 
-    /// The first alias that exists, those of the main voice color before those of others.
-    private func find(_ tests: [String], for note: PhonemizerContext.Note, in voicebank: Voicebank, inColorOnly: Bool = false) -> Oto? {
-        let found = tests.compactMap { voicebank.oto(lyric: $0, tone: note.tone) }
-        return found.first { $0.colors.contains("") } ?? (inColorOnly ? nil : found.first)
+    /// The first alias that exists, those of the note's voice color before those of others.
+    /// - Parameter isAround: for a consonant around the note, which is left out rather than taken from another color.
+    private func find(_ tests: [String], for note: PhonemizerContext.Note, in context: PhonemizerContext, isAround: Bool = false) -> Oto? {
+        let found = tests.compactMap { context.oto(lyric: $0, for: note, alternate: isAround ? context.alternate : nil) }
+        return found.first { $0.colors.contains(note.voiceColor) } ?? (isAround ? nil : found.first)
     }
 
     private func ticks(_ milliseconds: Double, before tick: Int, _ timeAxis: TimeAxis) -> Int {

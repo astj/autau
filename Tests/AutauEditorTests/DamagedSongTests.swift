@@ -9,7 +9,7 @@ struct DamagedSongTests {
         var document = Instrument.Document()
         document.score = Score(tempos: [.init(position: 0, bpm: 120), .init(position: 960, bpm: 90)], notes: [
             Note(position: 0, duration: 480, tone: 60, lyric: "あ", vibrato: .usual),
-            Note(position: 480, duration: 480, tone: 62, lyric: "か", expressions: [.gender: 20]),
+            Note(position: 480, duration: 480, tone: 62, lyric: "か", expressions: [.gender: 20, .toneShift: 3, .alternate: 2], voiceColor: "強"),
             Note(position: 1440, duration: 240, tone: 64, lyric: "+"),
         ], defaultExpressions: [.volume: 90], pitchDeviation: PitchDeviation([.init(tick: 100, cents: 30), .init(tick: 200, cents: 0)]))
         return document

@@ -74,11 +74,15 @@ struct Phoneme {
         // "+" notes belong to the note they continue, so phonemizers only see the others.
         let sung = layout.indices.filter { layout[$0].extends == nil && !layout[$0].overlapsPrevious }
         let notes = sung.map { index in
-            let (lyric, hint) = splitHint(layout[index].note.lyric)
+            let note = layout[index].note
+            let (lyric, hint) = splitHint(note.lyric)
+            let color = note.voiceColor ?? score.voiceColor
             return PhonemizerContext.Note(
-                lyric: lyric, hint: hint, tone: layout[index].note.tone, position: layout[index].position,
+                lyric: lyric, hint: hint, tone: note.tone, position: layout[index].position,
                 duration: layout[index].extendedDuration,
-                consonantStretch: pow(2, 1 - Double(score.value(.velocity, of: layout[index].note)) / 100))
+                consonantStretch: pow(2, 1 - Double(score.value(.velocity, of: note)) / 100),
+                voiceColor: voicebank.voiceColors.contains(color) ? color : "",
+                toneShift: Int(score.value(.toneShift, of: note)), alternate: Int(score.value(.alternate, of: note)))
         }
         // From the last note back, since a consonant before a note takes time from the note before.
         var result: [[Phoneme]] = []
@@ -92,6 +96,7 @@ struct Phoneme {
                 note: note, previous: previous, next: next,
                 followsPrevious: previous.map { $0.end >= note.position } ?? false,
                 leadsIntoNext: next.map { notes[k].end >= $0.position } ?? false,
+                alternate: Int(score.defaultExpressions[.alternate] ?? 0),
                 voicebank: voicebank, timeAxis: timeAxis))
             nextStart = aliases.first.map { note.position + $0.position }
             result.append(aliases.map { alias in

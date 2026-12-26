@@ -8,6 +8,8 @@ public struct Score: Codable, Hashable, Sendable {
     public var notes: [Note]
     /// Values for notes that do not set their own.
     public var defaultExpressions: [NoteExpression: Float]
+    /// For notes that do not have their own; "" is the main one.
+    public var voiceColor = ""
     /// The voicebank a UST names. Informational; the caller picks the voicebank.
     public var voiceDirectory: String?
     public var pitchDeviation: PitchDeviation
@@ -29,7 +31,8 @@ public struct Score: Codable, Hashable, Sendable {
         notes = try container.decode([Note].self, forKey: .notes)
         defaultExpressions = try container.decode([NoteExpression: Float].self, forKey: .defaultExpressions)
         voiceDirectory = try container.decodeIfPresent(String.self, forKey: .voiceDirectory)
-        // Songs saved before it could be drawn have none.
+        // Songs saved before there were these have none.
+        voiceColor = try container.decodeIfPresent(String.self, forKey: .voiceColor) ?? ""
         pitchDeviation = try container.decodeIfPresent(PitchDeviation.self, forKey: .pitchDeviation) ?? PitchDeviation()
     }
 
@@ -77,11 +80,17 @@ public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, C
     /// Classic worldline flags Mt, Mb and Mv. Mb is independent of the UTAU B flag.
     case tension, breathiness, voicing
 
+    /// Which of a voicebank's sounds are taken: those for a pitch some semitones away, and those with a number behind,
+    /// such as "か2". The pitch that is sung stays.
+    case toneShift, alternate
+
     public var range: ClosedRange<Float> {
         switch self {
         case .velocity, .volume, .attack: 0...200
         case .gender, .tension, .breathiness: -100...100
         case .decay, .modulation, .breath, .lowpass, .normalize, .voicing: 0...100
+        case .toneShift: -36...36
+        case .alternate: 0...16
         }
     }
 
@@ -90,7 +99,7 @@ public enum NoteExpression: String, Codable, Hashable, Sendable, CaseIterable, C
         case .velocity, .volume, .attack, .voicing: 100
         case .normalize: 86
         case .breath: 50
-        case .decay, .modulation, .gender, .lowpass, .tension, .breathiness: 0
+        case .decay, .modulation, .gender, .lowpass, .tension, .breathiness, .toneShift, .alternate: 0
         }
     }
 
@@ -124,10 +133,12 @@ public struct Note: Codable, Hashable, Sendable {
     public var snapsFirstPitchPoint: Bool
     public var vibrato: Vibrato
     public var expressions: [NoteExpression: Float]
+    /// nil for that of the song.
+    public var voiceColor: String?
 
     public init(position: Int, duration: Int, tone: Int, lyric: String, tuning: Int = 0,
                 pitchPoints: [PitchPoint] = PitchPoint.defaults, snapsFirstPitchPoint: Bool = true,
-                vibrato: Vibrato = .init(), expressions: [NoteExpression: Float] = [:]) {
+                vibrato: Vibrato = .init(), expressions: [NoteExpression: Float] = [:], voiceColor: String? = nil) {
         self.position = position
         self.duration = duration
         self.tone = tone
@@ -137,6 +148,7 @@ public struct Note: Codable, Hashable, Sendable {
         self.snapsFirstPitchPoint = snapsFirstPitchPoint
         self.vibrato = vibrato
         self.expressions = expressions
+        self.voiceColor = voiceColor
     }
 
     public var end: Int { position + duration }

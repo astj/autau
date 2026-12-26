@@ -281,8 +281,8 @@ public final class Instrument: @unchecked Sendable {
 
     private struct SavedState: Codable {
         /// Goes up when older versions could no longer read the document.
-        /// 2 has tension, breathiness and voicing among the expressions.
-        static let currentVersion = 2
+        /// 2 has tension, breathiness and voicing among the expressions, 3 tone shift and alternate, and voice colors.
+        static let currentVersion = 3
         var version = currentVersion
         var document: Document
     }

@@ -231,6 +231,34 @@ struct USTXTests {
             == [.voiceColor, .phonemeTiming])
     }
 
+    @Test func readsVoiceColors() throws {
+        let text = """
+        ustx_version: "0.7"
+        tracks:
+        - voice_color_names: ['', 強, 囁]
+          track_expressions:
+          - {abbr: clr, type: Options, default_value: 0, custom_default_value: 2}
+          - {abbr: shft, default_value: 0, custom_default_value: -3}
+        voice_parts:
+        - track_no: 0
+          notes:
+          - {position: 0, duration: 480, tone: 60, lyric: a}
+          - lyric: b
+            position: 480
+            phoneme_expressions:
+            - {index: 1, abbr: clr, value: 0}
+            - {index: 0, abbr: clr, value: 1}
+            - {index: 0, abbr: alt, value: 2}
+          - lyric: c
+            position: 960
+            phoneme_expressions:
+            - {index: 0, abbr: clr, value: 0}
+        """
+        let song = try USTX.parse(Data(text.utf8))
+        #expect(song.omissions.isEmpty && song.parts[0].voiceColor == "囁" && song.parts[0].defaultExpressions == [.toneShift: -3])
+        #expect(song.parts[0].notes.map(\.voiceColor) == [nil, "強", ""] && song.parts[0].notes[1].expressions == [.alternate: 2])
+    }
+
     @Test func refusesOtherFiles() throws {
         #expect(throws: USTXError.notUSTX) { try USTX.parse(Data("a: 1".utf8)) }
         #expect(throws: USTXError.notUSTX) { try USTX.parse(Data()) }
