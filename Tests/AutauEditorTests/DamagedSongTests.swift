@@ -12,6 +12,9 @@ struct DamagedSongTests {
             Note(position: 480, duration: 480, tone: 62, lyric: "か", expressions: [.gender: 20, .toneShift: 3, .alternate: 2], voiceColor: "強"),
             Note(position: 1440, duration: 240, tone: 64, lyric: "+"),
         ], defaultExpressions: [.volume: 90], pitchDeviation: DrawnCurve([.init(tick: 100, value: 30), .init(tick: 200, value: 0)]))
+        document.score.notes[1].phonemeChanges = [PhonemeChange(index: 0, offset: 5, preutter: 10, overlap: -3, attackTime: 4, releaseTime: 6)]
+        document.score[.dynamics] = DrawnCurve([.init(tick: 50, value: -60), .init(tick: 700, value: 30)])
+        document.score[.voicing] = DrawnCurve([.init(tick: 50, value: -60), .init(tick: 700, value: -30)])
         return document
     }()
 

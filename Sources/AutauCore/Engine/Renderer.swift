@@ -100,7 +100,7 @@ public final class Renderer: Sendable {
 
     /// - Parameter seed: of the noise that WORLDLINE-R1.1 makes.
     func render(_ phrase: Phrase, seed: UInt64) throws -> RenderedPhrase {
-        let samples: [Float]
+        var samples: [Float]
         switch engine {
         case .worldlineR, .worldlineR11:
             let synthesizer = try PhraseSynthesizer(engine.worldline)
@@ -108,6 +108,7 @@ public final class Renderer: Sendable {
                 try withSource(segment) { try synthesizer.add(segment, source: $0, cache: analyses) }
             }
             try synthesizer.setPitch(phrase.f0)
+            if let curves = phrase.curves { try synthesizer.setCurves(curves) }
             samples = try synthesizer.synthesize(seed: seed)
         case let .classic(resampler, wavtool):
             let mixer = WavtoolMixer(wavtool)
@@ -123,6 +124,7 @@ public final class Renderer: Sendable {
             }
             samples = mixer.finish()
         }
+        if let gains = phrase.gains { try PhraseSynthesizer.apply(gains, to: &samples) }
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
     }
 

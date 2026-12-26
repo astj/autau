@@ -225,10 +225,43 @@ struct USTXTests {
     @Test func saysWhatIsLeftOut() throws {
         let start = "ustx_version: \"0.7\"\nvoice_parts:\n- track_no: 0\n"
         func omissions(_ rest: String) throws -> Set<SongFile.Omission> { try USTX.parse(Data((start + rest).utf8)).omissions }
-        #expect(try omissions("  curves:\n  - xs: [0, 5]\n    ys: [0, 20]\n    abbr: pitd\n  - xs: [0]\n    ys: [3]\n    abbr: dyn") == [.otherCurves])
+        #expect(try omissions("  curves:\n  - xs: [0, 5]\n    ys: [0, 20]\n    abbr: pitd\n  - xs: [0]\n    ys: [3]\n    abbr: shfc") == [.otherCurves])
         #expect(try omissions("  curves:\n  - xs: [0]\n    ys: [0]\n    abbr: pitd").isEmpty)
-        #expect(try omissions("  notes:\n  - lyric: a\n    phoneme_expressions:\n    - {index: 0, abbr: clr, value: 2}\n    phoneme_overrides:\n    - index: 0\n      offset: 5")
-            == [.voiceColor, .phonemeTiming])
+        #expect(try omissions("  notes:\n  - lyric: a\n    phoneme_expressions:\n    - {index: 0, abbr: clr, value: 2}") == [.voiceColor])
+    }
+
+    @Test func readsCurvesAndPhonemes() throws {
+        let text = """
+        ustx_version: "0.7"
+        voice_parts:
+        - track_no: 0
+          position: 480
+          notes:
+          - position: 0
+            duration: 480
+            tone: 60
+            lyric: a
+            vibrato: {length: 50, period: 175, depth: 25, in: 10, out: 10, shift: 0, drift: 0, vol_link: -40}
+            phoneme_overrides:
+            - {index: 1, offset: -30, preutter_delta: 12.5, overlap_delta: -4}
+            - {index: 0, phoneme: " あ ", attack_time_delta: 3, release_time_delta: 7}
+            - {index: 0, offset: 99}
+            - {index: 2}
+          curves:
+          - {abbr: dyn, xs: [0, 100], ys: [-240, 20]}
+          - {abbr: voic, xs: [0, 10], ys: [100, 40]}
+          - {abbr: genc, xs: [0, 10], ys: [0, 0]}
+        """
+        let song = try USTX.parse(Data(text.utf8)), score = song.parts[0]
+        #expect(song.omissions.isEmpty)
+        #expect(score.notes[0].vibrato.volumeLink == 40)
+        #expect(score.notes[0].phonemeChanges == [PhonemeChange(index: 1, offset: -30, preutter: 12.5, overlap: -4),
+                                                  PhonemeChange(index: 0, alias: "あ", attackTime: 3, releaseTime: 7)])
+        #expect([479, 480, 530, 580, 581].map(score[.dynamics].value) == [0, -240, -110, 20, 0])
+        #expect([480, 485, 490, 491].map(score[.voicing].value) == [0, -30, -60, 0])
+        #expect(Set(score.curves.keys) == [.dynamics, .voicing])
+        let read = try JSONDecoder().decode(Score.self, from: JSONEncoder().encode(score))
+        #expect(read == score)
     }
 
     @Test func readsVoiceColors() throws {

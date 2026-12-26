@@ -1,0 +1,120 @@
+import Foundation
+import Testing
+@testable import AutauCore
+
+struct CurveTests {
+    private static let notes = [Note(position: 480, duration: 960, tone: 57, lyric: "あ"), Note(position: 1440, duration: 960, tone: 59, lyric: "い")]
+    private static let engines: [Renderer.Engine] = [.worldlineR, .classic(wavtool: .convergence), .classic(wavtool: .simple)]
+
+    private func render(_ score: Score, _ engine: Renderer.Engine = .worldlineR) throws -> [Float] {
+        let renderer = Renderer(voicebank: TestData.voicebank, engine: engine)
+        return try renderer.render(#require(renderer.phrases(of: score).phrases.first)).samples
+    }
+
+    private func level(_ samples: [Float], _ range: Range<Double>) -> Double {
+        let part = samples[Int(range.lowerBound * 44100)..<Int(range.upperBound * 44100)]
+        return (part.reduce(0) { $0 + Double($1 * $1) } / Double(part.count)).squareRoot()
+    }
+
+    @Test(arguments: engines) func dynamics(_ engine: Renderer.Engine) throws {
+        var score = Score(notes: Self.notes)
+        let plain = try render(score, engine)
+        // The first note at -20 dB, silence from the second one on.
+        score[.dynamics] = DrawnCurve([.init(tick: 0, value: -200), .init(tick: 1440, value: -200), .init(tick: 1500, value: -240), .init(tick: 3000, value: -240)])
+        let quiet = try render(score, engine)
+        #expect(quiet.count == plain.count)
+        #expect(abs(level(quiet, 0.2..<0.8) / level(plain, 0.2..<0.8) - 0.1) < 0.001)
+        #expect(level(plain, 1.2..<1.8) > 0.01 && level(quiet, 1.2..<1.8) == 0)
+        score[.dynamics] = DrawnCurve([.init(tick: 9000, value: -200), .init(tick: 9100, value: -200)])
+        #expect(try render(score, engine) == plain, "drawn elsewhere")
+    }
+
+    @Test(arguments: engines) func curvesOfTheSound(_ engine: Renderer.Engine) throws {
+        var score = Score(notes: Self.notes)
+        let plain = try render(score, engine)
+        for (expression, value) in [(CurveExpression.gender, 60), (.tension, 80), (.breathiness, 80), (.voicing, -100)] {
+            score = Score(notes: Self.notes)
+            // From the middle of the second note on.
+            score[expression] = DrawnCurve([.init(tick: 1920, value: value), .init(tick: 4000, value: value)])
+            let drawn = try render(score, engine)
+            func difference(_ range: Range<Double>) -> Double { level(zip(drawn, plain).map { $0 - $1 }, range) / level(plain, range) }
+            #expect(drawn.count == plain.count)
+            // Classic levels each note by its peak.
+            if engine == .worldlineR { #expect(difference(0.1..<1.3) < 0.01, "\(expression)") }
+            #expect(difference(0.1..<0.9) < 0.01, "\(expression)")
+            #expect(difference(1.6..<1.9) > 0.02, "\(expression) \(difference(1.6..<1.9))")
+        }
+    }
+
+    /// All the way along, a curve is the same as the flag of a note.
+    @Test func curvesAddToFlags() throws {
+        var score = Score(notes: Self.notes, defaultExpressions: [.gender: 30, .tension: 40, .breathiness: -20, .voicing: 70])
+        let flags = try render(score, .classic(wavtool: .simple))
+        score.defaultExpressions = [.gender: 10]
+        for (expression, value) in [(CurveExpression.gender, 20), (.tension, 40), (.breathiness, -20), (.voicing, -30)] {
+            score[expression] = DrawnCurve([.init(tick: 0, value: value), .init(tick: 4000, value: value)])
+        }
+        let curves = try render(score, .classic(wavtool: .simple))
+        #expect(flags.count == curves.count && zip(flags, curves).allSatisfy { abs($0 - $1) < 0.001 })
+    }
+
+    @Test func volumeFollowsVibrato() throws {
+        var score = Score(notes: [Note(position: 480, duration: 960, tone: 57, lyric: "あ", vibrato: Vibrato(length: 50, period: 200, depth: 5))])
+        let plain = try render(score)
+        score.notes[0].vibrato = Vibrato(length: 50, period: 200, depth: 5, volumeLink: 100)
+        let linked = try render(score)
+        let ratios = stride(from: 0.05, to: 0.95, by: 0.01).map { level(linked, $0..<$0 + 0.01) / level(plain, $0..<$0 + 0.01) }
+        #expect(ratios.prefix(40).allSatisfy { abs($0 - 1) < 0.001 })
+        #expect(ratios.min()! < 0.3 && ratios.max()! > 1.1)
+    }
+
+    @Test func movedPhrasesSoundTheSame() throws {
+        let renderer = Renderer(voicebank: TestData.voicebank)
+        let sounds = try [0, 1920, 19200].map { ticks in
+            var score = Score(notes: Self.notes)
+            score.moveNotes(at: [0, 1], ticks: ticks)
+            score[.dynamics] = DrawnCurve([.init(tick: ticks + 500, value: -100), .init(tick: ticks + 900, value: 50)])
+            score[.gender] = DrawnCurve([.init(tick: ticks + 500, value: -100), .init(tick: ticks + 900, value: 50)])
+            return try #require(renderer.phrases(of: score).phrases.first).sound
+        }
+        #expect(Set(sounds).count == 1)
+    }
+}
+
+struct PhonemeChangeTests {
+    private func phonemes(_ change: (inout Score) -> Void = { _ in }) -> [PhonemePlace] {
+        var score = Score(notes: [Note(position: 480, duration: 480, tone: 57, lyric: "か"), Note(position: 960, duration: 480, tone: 57, lyric: "さ")])
+        change(&score)
+        return Phrase.build(score: score, voicebank: TestData.voicebanks[.cvvc]!, phonemizer: JapanesePhonemizer()).phonemes
+    }
+
+    @Test func movesAndReplaces() throws {
+        let usual = phonemes()
+        #expect(usual.map(\.alias) == ["か", "a s", "さ"] && usual.map(\.index) == [0, 1, 0] && usual.map(\.noteIndex) == [0, 0, 1])
+        let moved = phonemes { $0.changePhoneme(1, ofNoteAt: 0) { $0.offset = -40 } }
+        #expect(moved.map(\.position) == [usual[0].position, usual[1].position - 40, usual[2].position])
+        #expect(moved[1].duration == usual[1].duration + 40 && moved[0].duration == usual[0].duration - 40)
+        #expect(phonemes { $0.changePhoneme(0, ofNoteAt: 1) { $0.alias = "な" } }.map(\.alias) == ["か", "a s", "な"])
+        // Past the sound behind it.
+        let far = phonemes { $0.changePhoneme(1, ofNoteAt: 0) { $0.offset = 9999 } }
+        #expect(far.map(\.position) == [480, 950, 960])
+    }
+
+    @Test func changesTheEnvelope() throws {
+        let usual = phonemes()
+        let changed = phonemes { $0.changePhoneme(0, ofNoteAt: 1) { ($0.preutter, $0.overlap, $0.attackTime, $0.releaseTime) = (20, 10, 5, 30) } }
+        #expect(abs(changed[2].preutter - usual[2].preutter - 20) < 1e-6 && abs(changed[2].overlap - usual[2].overlap - 10) < 1e-6)
+        #expect(changed[2].envelope[0].x == Float(-changed[2].preutter))
+        #expect(abs(changed[2].envelope[1].x - changed[2].envelope[0].x - Float(changed[2].overlap) - 5) < 0.001)
+        #expect(abs(usual[2].envelope[3].x - changed[2].envelope[3].x - 30) < 0.001)
+        #expect(phonemes { $0.changePhoneme(0, ofNoteAt: 1) { $0.preutter = -9999 } }[2].preutter == 0)
+    }
+
+    @Test func goesWithTheLyric() {
+        var note = Note(position: 0, duration: 480, tone: 60, lyric: "か", phonemeChanges: [.init(index: 0, alias: "が"), .init(index: 1, alias: "a g", offset: 5)])
+        note.setLyric("か")
+        #expect(note.phonemeChanges.count == 2)
+        note.setLyric("さ")
+        #expect(note.phonemeChanges == [.init(index: 1, offset: 5)])
+    }
+}

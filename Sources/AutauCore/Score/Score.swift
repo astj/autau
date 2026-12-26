@@ -269,7 +269,7 @@ public struct Vibrato: Codable, Hashable, Sendable {
     public private(set) var shift: Float = 0
     /// Percentage of the depth, moving the whole vibrato up or down.
     public private(set) var drift: Float = 0
-    /// How much quieter it gets with the vibrato, in percent; below 0 in the other half of each period.
+    /// How much quieter it gets where the vibrato is low, in percent.
     public private(set) var volumeLink: Float = 0
 
     public init() {}
@@ -296,7 +296,7 @@ public struct Vibrato: Codable, Hashable, Sendable {
         self.fadeIn = min(fadeIn.clamped(to: 0...100), 100 - self.fadeOut)
         self.shift = shift.clamped(to: 0...100)
         self.drift = drift.clamped(to: -100...100)
-        self.volumeLink = volumeLink.clamped(to: -100...100)
+        self.volumeLink = abs(volumeLink).clamped(to: 0...100)
     }
 }
 

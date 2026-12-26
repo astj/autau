@@ -42,6 +42,9 @@ public struct Phrase: Hashable, Sendable {
     var segments: [Segment]
     /// Hz, per frame of the engine the phrase is for.
     var f0: [Double]
+    /// Per frame too; for Classic they are in the segments.
+    var curves: SoundCurves?
+    var gains: PhraseGains?
 
     /// The phrase without its place in the song: what its samples depend on.
     var sound: Phrase {
@@ -147,18 +150,26 @@ public struct Phrase: Hashable, Sendable {
         let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
                                         count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis,
                                         deviation: score.pitchDeviation)
+        gains = PhraseGains(score[.dynamics], notes: layout, indices: notes, start: pitchStart, count: pitches.count, timeAxis: timeAxis,
+                            phraseStart: start)
+        let drawn = SoundCurves(score, start: pitchStart, count: pitches.count)
         if case let .classic(resampler, wavtool) = engine {
             for (index, phoneme) in phonemes.enumerated() {
-                segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, score: score, pitches: pitches,
+                segments[index].classic = ClassicItem(segments[index], phoneme: phoneme, score: score, pitches: pitches, curves: drawn,
                                                       phraseStart: start, pitchStart: pitchStart, timeAxis: timeAxis,
                                                       wavtool: wavtool, isForWorldline: resampler == nil)
             }
         }
         let frameMs = engine.worldline.frameMs
-        f0 = (0..<Int((lengthMs / frameMs).rounded(.up))).map { frame in
+        let indices = (0..<Int((lengthMs / frameMs).rounded(.up))).map { frame in
             let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * frameMs) - pitchStart
-            let index = max(0, tick / PitchCurve.interval)
-            return index < pitches.count ? min(MusicMath.toneToFrequency(Double(pitches[index]) * 0.01), Self.maximumFrequency) : 0
+            return max(0, tick / PitchCurve.interval)
+        }
+        if case .classic = engine {} else {
+            curves = drawn?.map { values in indices.map { values[min($0, values.count - 1)] } }
+        }
+        f0 = indices.map { index in
+            index < pitches.count ? min(MusicMath.toneToFrequency(Double(pitches[index]) * 0.01), Self.maximumFrequency) : 0
         }
     }
 }

@@ -59,18 +59,21 @@ struct ClassicItem: Hashable, Sendable {
         let velocity, volume, normalize, gender: Int
         fileprivate let flags: Flags
         fileprivate let pitch: Pitch
+        fileprivate let curves: SoundCurves?
 
-        var pitchBytes: Int { pitch.bytes }
+        var pitchBytes: Int { pitch.bytes + (curves?.bytes ?? 0) }
     }
 
     func resampleKey(for segment: Phrase.Segment) -> ResampleKey {
         ResampleKey(file: segment.file, offset: segment.offset, consonant: segment.consonant,
                     cutoff: segment.cutoff, stretchedLength: segment.stretchedLength,
                     velocity: segment.velocity, volume: segment.volume, normalize: segment.normalize,
-                    gender: segment.gender, flags: flags, pitch: pitch)
+                    gender: segment.gender, flags: flags, pitch: pitch, curves: curves)
     }
 
     private let pitch: Pitch
+    /// Per WORLD frame. Only the built-in resampler takes them.
+    private let curves: SoundCurves?
     private let startMs: Double
 
     private static let padding = 2
@@ -79,7 +82,7 @@ struct ClassicItem: Hashable, Sendable {
     /// Above it, pitch gets coarser than every five ticks. Nothing is this fast, but damaged files say so.
     private static let maximumBendTempo = 2000.0
 
-    init(_ segment: Phrase.Segment, phoneme: Phoneme, score: Score, pitches: [Float], phraseStart: Double,
+    init(_ segment: Phrase.Segment, phoneme: Phoneme, score: Score, pitches: [Float], curves drawn: SoundCurves?, phraseStart: Double,
          pitchStart: Int, timeAxis: TimeAxis, wavtool: Renderer.Wavtool, isForWorldline: Bool) {
         self.wavtool = wavtool
         flags = Flags(score: score, note: phoneme.settings)
@@ -122,8 +125,8 @@ struct ClassicItem: Hashable, Sendable {
         let firstTick = timeAxis.floorTick(atMilliseconds: phraseStart)
         let tone = Double(phoneme.settings.tone)
 
-        // Only sample the two bends needed at each WORLD frame. At high tempos the grid can be very large.
-        func bend(_ index: Int) -> Double {
+        /// Of what the phrase has every five ticks.
+        func value(_ index: Int, of values: (Int) -> Double) -> Double {
             let ms = origin + Double(index) * step
             let tick = timeAxis.floorTick(atMilliseconds: ms)
             let interval = PitchCurve.interval
@@ -132,29 +135,31 @@ struct ClassicItem: Hashable, Sendable {
             let upper = Int(ceil(position))
             let width = timeAxis.milliseconds(atTick: tick + interval) - timeAxis.milliseconds(atTick: tick)
             let alpha = (ms - timeAxis.milliseconds(atTick: firstTick + lower * interval)) / width
-            let cents = Double(pitches[lower]) + Double(pitches[upper] - pitches[lower]) * alpha
-            return (cents - tone * 100).roundedToEven
+            return values(lower) + (values(upper) - values(lower)) * alpha
         }
+        // Only sample the two bends needed at each WORLD frame. At high tempos the grid can be very large.
+        func bend(_ index: Int) -> Double { (value(index) { Double(pitches[$0]) } - tone * 100).roundedToEven }
 
         isTooLong = !(segment.stretchedLength < segment.length + 60_000)
         guard isForWorldline else {
             let bends = isTooLong ? [] : (0..<count).map { Int(clamping: bend($0)) }
             pitch = .bends(bends, tone: phoneme.settings.tone, interval: step)
+            curves = nil
             return
         }
 
         let frames = isTooLong ? 0 : Int(ceil(segment.stretchedLength / frameMs)) + 2 * Self.padding
         let bendStep = 60_000 / tempo / resolution * interval
-        pitch = .frequencies((0..<frames).map { frame in
-            var cents = 0.0
-            if count > 0 {
-                let position = ((Double(frame) * frameMs - start) / bendStep).clamped(to: 0...Double(count - 1))
-                let index = Int(position)
-                let fraction = position - Double(index)
-                cents = bend(index) * (1 - fraction) + bend(Int(ceil(position))) * fraction
-            }
-            return min(MusicMath.toneToFrequency(tone + cents * 0.01), Phrase.maximumFrequency)
-        })
+        /// Between two of what the resampler gets every five ticks; 0 where it gets nothing.
+        func atFrame(_ frame: Int, _ value: (Int) -> Double) -> Double {
+            guard count > 0 else { return 0 }
+            let position = ((Double(frame) * frameMs - start) / bendStep).clamped(to: 0...Double(count - 1))
+            let index = Int(position)
+            let fraction = position - Double(index)
+            return value(index) * (1 - fraction) + value(Int(ceil(position))) * fraction
+        }
+        pitch = .frequencies((0..<frames).map { min(MusicMath.toneToFrequency(tone + atFrame($0, bend) * 0.01), Phrase.maximumFrequency) })
+        curves = drawn?.map { values in (0..<frames).map { atFrame($0) { index in value(index) { values[$0] } } } }
     }
 
     /// For a resampler that is not built in.
@@ -179,6 +184,7 @@ struct ClassicItem: Hashable, Sendable {
         try synthesizer.setNote(segment, frames: -Self.padding..<(pitch.count - Self.padding),
                                 breathiness: 0.5 + Double(flags.breathiness) * 0.005, source: source, cache: cache)
         try synthesizer.setPitch(pitch)
+        if let curves { try synthesizer.setCurves(curves) }
         let f0 = synthesizer.f0
         let voiced = Double(f0.count { $0 > 40 }) / Double(f0.count)
         let audio = try synthesizer.synthesize(tension: 0.5 + Double(flags.tension) * 0.005,

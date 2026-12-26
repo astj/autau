@@ -46,6 +46,29 @@ final class PhraseSynthesizer {
         try Self.check(PhraseSetPitch(phrase, curve, Int32(clamping: curve.count)))
     }
 
+    /// What to add to the sound of each frame. To call once, after all segments.
+    func setCurves(_ curves: SoundCurves) throws {
+        let count = [curves.gender, curves.breathiness, curves.tension, curves.voicing].map(\.count).max() ?? 0
+        func pointer(_ values: UnsafeBufferPointer<Double>) -> UnsafePointer<Double>? { values.isEmpty ? nil : values.baseAddress }
+        let result = curves.gender.withUnsafeBufferPointer { gender in
+            curves.breathiness.withUnsafeBufferPointer { breathiness in
+                curves.tension.withUnsafeBufferPointer { tension in
+                    curves.voicing.withUnsafeBufferPointer { voicing in
+                        // Those that are not empty have a value for each frame.
+                        var input = PhraseCurves(gender: pointer(gender), breathiness: pointer(breathiness), tension: pointer(tension),
+                                                 voicing: pointer(voicing))
+                        return PhraseSetCurves(phrase, &input, Int32(clamping: count))
+                    }
+                }
+            }
+        }
+        try Self.check(result)
+    }
+
+    static func apply(_ gains: PhraseGains, to samples: inout [Float]) throws {
+        try check(PhraseApplyGains(&samples, Int32(clamping: samples.count), gains.values, gains.ends, Int32(clamping: gains.values.count)))
+    }
+
     /// Of each frame; 0 where unvoiced.
     var f0: [Double] { Array(UnsafeBufferPointer(start: PhraseF0(phrase), count: Int(PhraseFrameCount(phrase)))) }
 
