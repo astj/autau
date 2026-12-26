@@ -260,7 +260,7 @@ private struct ValueRow: View {
 
     var body: some View {
         ExplainedRow(label: label, hasCurve: hasCurve, isSupported: isSupported, reset: reset) {
-            TextField(label.name, text: Binding(get: { typed ?? String(format: "%.0f", held ?? value) }, set: { typed = $0 }))
+            TextField(label.name, text: Binding(get: { typed ?? shown }, set: { typed = $0 }), prompt: Text(shown))
                 .textFieldStyle(.plain)
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()
@@ -271,7 +271,8 @@ private struct ValueRow: View {
                 .onSubmit { submit() }
                 .onChange(of: isTyping) { isTyping in
                     model.isTyping = isTyping
-                    if !isTyping { submit() }
+                    // Emptied to begin with, as a tap puts the cursor anywhere between the digits.
+                    if isTyping { typed = "" } else { submit() }
                 }
                 .padding(.horizontal, 6)
                 .frame(width: 54, height: 28)
@@ -293,6 +294,8 @@ private struct ValueRow: View {
             }
         }
     }
+
+    private var shown: String { String(format: "%.0f", held ?? value) }
 
     /// Accessibility moves the slider without holding it.
     private func move(to new: Float) {

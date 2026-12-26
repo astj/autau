@@ -54,7 +54,7 @@ private struct TempoRow: View {
     var body: some View {
         HStack {
             Text(tempo.position == 0 ? "曲の始め" : PianoRollLayout.place(ofTick: tempo.position)).frame(width: 110, alignment: .leading)
-            TextField("テンポ", text: Binding(get: { typed ?? Self.text(tempo.bpm) }, set: { typed = $0 }))
+            TextField("テンポ", text: Binding(get: { typed ?? Self.text(tempo.bpm) }, set: { typed = $0 }), prompt: Text(Self.text(tempo.bpm)))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 90)
                 #if os(iOS)
@@ -64,7 +64,8 @@ private struct TempoRow: View {
                 .onSubmit { set() }
                 .onChange(of: isTyping) { isTyping in
                     model.isTyping = isTyping
-                    if !isTyping { set() }
+                    // Emptied to begin with, as a tap puts the cursor anywhere between the digits.
+                    if isTyping { typed = "" } else { set() }
                 }
                 .onDisappear {
                     model.isTyping = false

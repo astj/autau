@@ -172,7 +172,8 @@ public struct EditorView: View {
                 let bpm = model.document.score.tempos.last { $0.position <= tick }?.bpm ?? model.document.score.tempos.first?.bpm ?? 120
                 HStack(spacing: 8) {
                     Text(Self.time(seconds)).frame(minWidth: 50, alignment: .trailing)
-                    Text("♩=" + String(format: "%.2f", bpm)).foregroundColor(.secondary)
+                    // The names of the song and the voicebank need the room more. The ruler has the tempo too.
+                    if size.width >= 900 { Text("♩=" + String(format: "%.2f", bpm)).foregroundColor(.secondary) }
                 }
                 .monospacedDigit()
                 .fixedSize()
