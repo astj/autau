@@ -138,16 +138,11 @@ public struct EditorView: View {
             }
             position
             songMenu
-            Button { actions.showVoicebanks?() ?? pick(.voicebank) } label: {
-                Label(model.status.voicebank, systemImage: "waveform").lineLimit(1)
+            // On a Mac, menus take all the room they get.
+            ViewThatFits(in: .horizontal) {
+                voiceMenu.fixedSize()
+                voiceMenu
             }
-            .accessibilityLabel("音源を選ぶ: \(model.status.voicebank)")
-            // Where all have no room, the names that the user gave go first.
-            Group {
-                phonemizerMenu
-                if model.instrument.renderers.count > 1 || model.status.missingRenderer != nil { rendererMenu }
-            }
-            .labelStyle(ToolbarLabelStyle(isIconOnly: size.width < 900 || isLow))
             Spacer(minLength: 0)
             button("元に戻す", "arrow.uturn.backward") { model.undo() }.disabled(!model.status.canUndo)
             button("やり直す", "arrow.uturn.forward") { model.redo() }.disabled(!model.status.canRedo)
@@ -208,54 +203,52 @@ public struct EditorView: View {
             .help("\(title)。\(explanation)")
     }
 
+    /// The voicebank, and how it is sung with, which is seldom changed after that.
+    private var voiceMenu: some View {
+        Menu {
+            Button("音源を選ぶ…") { actions.showVoicebanks?() ?? pick(.voicebank) }
+            Divider()
+            phonemizerMenu
+            if model.instrument.renderers.count > 1 || model.status.missingRenderer != nil { rendererMenu }
+            if model.status.renderer == .classic {
+                // With one, it is there to give up another that is missing.
+                if model.instrument.resamplers.count > 1 || model.status.missingResampler != nil {
+                    choice("Resampler", model.instrument.resamplers, current: model.status.resampler, title: \.rawValue) { model.setResampler($0) }
+                }
+                choice("Wavtool", Renderer.Wavtool.allCases, current: model.status.wavtool, title: \.rawValue) { model.setWavtool($0) }
+            }
+        } label: {
+            Label(model.status.voicebank, systemImage: "waveform").lineLimit(1)
+        }
+        .accessibilityLabel("音源: \(model.status.voicebank)")
+        .help("音源と、その歌わせ方（Phonemizer、レンダラー）を選びます。")
+    }
+
     /// What makes aliases of lyrics.
     private var phonemizerMenu: some View {
         let isDefault = model.document.usesLyricsAsAliases, kind = model.status.choices.kind
-        return Menu {
-            SwiftUI.Picker("Phonemizer", selection: Binding(get: { isDefault }, set: { model.setUsesLyricsAsAliases($0) })) {
-                Text(kind.isEmpty ? "自動" : "自動（この音源: \(kind)）").tag(false)
-                Text("Default（歌詞をエイリアスとしてそのまま使う）").tag(true)
-            }
-            .pickerStyle(.inline)
-            Text("自動は、音源の録音に合わせて、日本語の歌詞からエイリアスを選びます。")
-        } label: {
-            Label(isDefault ? "Default" : kind.isEmpty ? "自動" : "自動: \(kind)", systemImage: "character.book.closed.ja").lineLimit(1)
-        }
-        .accessibilityLabel("Phonemizer: \(isDefault ? "Default" : "自動 \(kind)")")
-        .help("Phonemizer（歌詞から音素を作る方法）を選びます。")
+        return choice("Phonemizer", [false, true], current: isDefault, name: isDefault ? "Default" : kind.isEmpty ? "自動" : "自動（\(kind)）", title: {
+            $0 ? "Default（歌詞をエイリアスとしてそのまま使う）" : kind.isEmpty ? "自動" : "自動（この音源: \(kind)）"
+        }, explanation: "自動は、音源の録音に合わせて、日本語の歌詞からエイリアスを選びます。") { model.setUsesLyricsAsAliases($0) }
     }
 
     /// As in the head of a track in OpenUtau.
     private var rendererMenu: some View {
-        Menu {
+        choice("レンダラー", model.instrument.renderers, current: model.status.renderer, title: \.rawValue, explanation: explanation) { model.setRenderer($0) }
+    }
+
+    /// A menu in the menu, whose title tells what is chosen.
+    private func choice<Value: Hashable>(_ title: String, _ values: [Value], current: Value, name: String? = nil, title valueTitle: @escaping (Value) -> String,
+                                         explanation: String? = nil, choose: @escaping (Value) -> Void) -> some View {
+        Menu("\(title): \(name ?? valueTitle(current))") {
             // EditorView has a Picker of its own.
-            SwiftUI.Picker("レンダラー", selection: Binding(get: { model.status.renderer }, set: { model.setRenderer($0) })) {
-                ForEach(model.instrument.renderers, id: \.self) { Text($0.rawValue) }
+            SwiftUI.Picker(title, selection: Binding(get: { current }, set: { choose($0) })) {
+                ForEach(values, id: \.self) { Text(valueTitle($0)) }
             }
             .pickerStyle(.inline)
-            if model.status.renderer == .classic {
-                // Pickers in menus show neither their name nor the title of a section around them.
-                // Alone, it is there to give up one that is missing.
-                if model.instrument.resamplers.count > 1 || model.status.missingResampler != nil {
-                    Section("Resampler") {
-                        ForEach(model.instrument.resamplers, id: \.self) { resampler in
-                            Toggle(resampler.rawValue, isOn: Binding(get: { model.status.resampler == resampler }, set: { _ in model.setResampler(resampler) }))
-                        }
-                    }
-                }
-                Section("Wavtool") {
-                    ForEach(Renderer.Wavtool.allCases, id: \.self) { wavtool in
-                        Toggle(wavtool.rawValue, isOn: Binding(get: { model.status.wavtool == wavtool }, set: { _ in model.setWavtool(wavtool) }))
-                    }
-                }
-            }
+            .labelsHidden()
             if let explanation { Text(explanation) }
-        } label: {
-            // The names differ at their ends.
-            Label(model.status.renderer.rawValue, systemImage: "cpu").lineLimit(1).truncationMode(.head)
         }
-        .accessibilityLabel("レンダラー: \(model.status.renderer.rawValue)")
-        .help("レンダラー（合成方法）を選びます。")
     }
 
     /// For what the names do not tell. The menu has no room for all of it.
