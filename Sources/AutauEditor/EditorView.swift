@@ -127,17 +127,17 @@ public struct EditorView: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             if model.player != nil {
+                button("曲の始めへ", "backward.end.fill") { model.moveCursor(to: 0) }
+                button("1 小節戻る", "backward.fill") { model.moveCursor(toNextBar: false) }
                 button(model.status.isPlaying ? "停止" : "再生", model.status.isPlaying ? "stop.fill" : "play.fill") { model.togglePlaying() }
                     .disabled(model.document.score.notes.isEmpty)
+                button("1 小節進む", "forward.fill") { model.moveCursor(toNextBar: true) }
                 toggle("ループ再生", "repeat", "ルーラーを長押ししてからなぞると、繰り返す範囲を決められます。決めていないときは曲全体です。",
                        isOn: Binding(get: { model.isLooping }, set: { model.setLooping($0) }))
                 toggle("メトロノーム", "metronome", "再生中に、4 分音符ごとに鳴らします。", isOn: $model.isMetronomeOn)
             }
             position
-            Button { actions.showSongs?() ?? pick(.song) } label: {
-                Label(songTitle, systemImage: "music.note").lineLimit(1)
-            }
-            .accessibilityLabel("曲: \(songTitle)")
+            songMenu
             Button { actions.showVoicebanks?() ?? pick(.voicebank) } label: {
                 Label(model.status.voicebank, systemImage: "waveform").lineLimit(1)
             }
@@ -163,6 +163,22 @@ public struct EditorView: View {
                 .popover(isPresented: $isShowingSettings) { SettingsView(model: model) }
         }
         .buttonStyle(.bordered)
+    }
+
+    private var songMenu: some View {
+        Menu {
+            Section(songTitle) {
+                if let showSongs = actions.showSongs { Button("曲の一覧…", action: showSongs) }
+                Button("曲を開く…（UST / USTX / MIDI）") { pick(.song) }
+                Button(model.file.map { "\($0.url.lastPathComponent) を読み込み直す" } ?? "ファイルから読み込み直す") { model.reloadFile() }
+                    .disabled(model.file == nil)
+            }
+        } label: {
+            Image(systemName: "doc")
+        }
+        .fixedSize()
+        .accessibilityLabel("曲: \(songTitle)")
+        .help("曲を開きます。今の曲は「\(songTitle)」です。")
     }
 
     private var position: some View {
@@ -258,7 +274,7 @@ public struct EditorView: View {
     }
 
     private var songTitle: String {
-        model.document.score.name.isEmpty ? (model.document.score.notes.isEmpty ? "曲を開く" : "無題") : model.document.score.name
+        model.document.score.name.isEmpty ? "無題" : model.document.score.name
     }
 
     private var emptySong: some View {
@@ -310,6 +326,10 @@ public struct EditorView: View {
             } else if model.player == nil, !model.status.isPlaying, !model.status.isPositionMissing, model.status.phraseCount > 0 {
                 Text("DAW を再生すると歌います（鍵盤や MIDI では鳴りません）")
             }
+            #if os(macOS)
+            // Elsewhere it is in the bar next to the note.
+            if let problem = model.problem { Text(problem).foregroundColor(.orange) }
+            #endif
             if let missing = model.status.missingRenderer {
                 Text("\(missing) はここでは使えないため、\(model.status.renderer.rawValue) で鳴らします。").foregroundColor(.orange)
             }

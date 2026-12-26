@@ -40,7 +40,13 @@ struct PianoRollView: View {
     @State private var settledHeight: CGFloat?
     /// The song that was scrolled to when it was opened.
     @State private var shownSong: String?
+    #if os(macOS)
+    @State private var mouse = Mouse()
+    #else
     @State private var barSize = CGSize(width: 330, height: 44)
+    #endif
+    /// What the keys that were held when the touch began do to the selection.
+    @State private var change: SelectionChange?
     /// A touch on the ruler: whether it has been held, and the range that it chooses, in ticks.
     @State private var isRulerHeld = false
     @State private var rulerHold: Task<Void, Never>?
@@ -76,11 +82,20 @@ struct PianoRollView: View {
                 }
                 scrollView(grid: grid)
                 keyboard
+                #if os(macOS)
+                MouseArea(mouse: mouse) { menu(at: $0, grid: grid) }
+                #else
                 noteBar(grid: grid)
+                #endif
                 lyricField(grid: grid)
                 ruler
                 notices
             }
+            #if os(macOS)
+            .onContinuousHover { phase in
+                if case .active(let place) = phase { mouse.place = place } else { mouse.place = nil }
+            }
+            #endif
             .onAppear { showSong(grid: grid) }
             .onChange(of: model.document.score.name) { _ in showSong(grid: grid) }
             .onChange(of: model.openedSongs) { _ in
@@ -89,13 +104,15 @@ struct PianoRollView: View {
             }
             .onChange(of: layout) { [layout] new in
                 model.settings.fittingGrid = .fitting(new)
-                #if !os(macOS)
                 guard pinchStart == nil else { return }
-                #endif
                 // Keeps the playhead where it is, or the middle when that is out of sight.
                 let playhead = layout.x(ofTick: Double(model.timeAxis.tick(atMilliseconds: model.playhead * 1000))) - offset.x
                 let x = (0...grid.width).contains(playhead) ? playhead : grid.width / 2, y = grid.height / 2
                 scroll(to: CGPoint(x: new.x(ofTick: layout.tick(atX: offset.x + x)) - x, y: (offset.y + y) / layout.rowHeight * new.rowHeight - y))
+            }
+            .onChange(of: model.cursorMoves) { _ in
+                let x = x(ofSeconds: model.cursor)
+                if !(offset.x...offset.x + grid.width * 0.95).contains(x) { scroll(to: CGPoint(x: x - grid.width * 0.05, y: offset.y)) }
             }
             .onChange(of: model.revealed.count) { _ in reveal(model.revealed.note, grid: grid) }
             .task(id: grid.height) {
@@ -150,38 +167,52 @@ struct PianoRollView: View {
         #if os(macOS)
         .simultaneousGesture(MagnificationGesture()
             .onChanged { scale in
-                if pinchStart == nil {
-                    pinchStart = layout
-                    isPinchVertical = NSEvent.modifierFlags.contains(.option)
-                }
-                zoom(by: scale)
+                let middle = CGPoint(x: Self.keyboardWidth + grid.width / 2, y: Self.rulerHeight + grid.height / 2)
+                let center = mouse.pinchPlace ?? middle
+                if pinchStart == nil { beginPinch(isVertical: NSEvent.modifierFlags.contains(.option), center: center) }
+                zoom(by: scale, center: center)
             }
-            .onEnded { _ in pinchStart = nil })
+            .onEnded { _ in endPinch() })
         #endif
     }
 
-    private func zoom(by scale: CGFloat) {
+    /// - Parameter center: from the corner of what is in sight, with the ruler and the keyboard.
+    private func beginPinch(isVertical: Bool, center: CGPoint) {
+        pinchStart = layout
+        isPinchVertical = isVertical
+        let center = position(center)
+        pinched = CGPoint(x: max(0, center.x) + offset.x, y: max(0, center.y) + offset.y)
+    }
+
+    /// Keeps what was between the fingers, or under the pointer, there.
+    private func zoom(by scale: CGFloat, center: CGPoint) {
         guard let start = pinchStart, scale.isFinite else { return }
         if isPinchVertical { layout.rowHeight = start.rowHeight * scale } else { layout.pointsPerQuarter = start.pointsPerQuarter * scale }
+        let center = position(center)
+        scroll(to: CGPoint(x: pinched.x / start.pointsPerQuarter * layout.pointsPerQuarter - max(0, center.x),
+                           y: pinched.y / start.rowHeight * layout.rowHeight - max(0, center.y)))
     }
+
+    /// The last change is still to come to `onChange`.
+    private func endPinch() { DispatchQueue.main.async { pinchStart = nil } }
+
+    #if os(macOS)
+    /// For a click with the right button.
+    private func menu(at place: CGPoint, grid: CGSize) -> [NoteMenuItem] {
+        let place = position(place)
+        guard CGRect(origin: .zero, size: grid).contains(place) else { return [] }
+        return model.menu(at: CGPoint(x: place.x + offset.x, y: place.y + offset.y), layout: layout)
+    }
+    #endif
 
     #if canImport(UIKit)
     private func pinch(_ pinch: ScrollGestures.Pinch) {
         switch pinch {
         case .began(let isVertical, let center):
             cancelDrag()
-            pinchStart = layout
-            isPinchVertical = isVertical
-            let center = position(center)
-            pinched = CGPoint(x: center.x + offset.x, y: center.y + offset.y)
-        case .changed(let scale, let center):
-            guard let start = pinchStart else { return }
-            zoom(by: scale)
-            let center = position(center)
-            scroll(to: CGPoint(x: pinched.x / start.pointsPerQuarter * layout.pointsPerQuarter - center.x,
-                               y: pinched.y / start.rowHeight * layout.rowHeight - center.y))
-        // The last change is still to come to `onChange`.
-        case .ended: DispatchQueue.main.async { pinchStart = nil }
+            beginPinch(isVertical: isVertical, center: center)
+        case .changed(let scale, let center): zoom(by: scale, center: center)
+        case .ended: endPinch()
         }
     }
 
@@ -252,13 +283,15 @@ struct PianoRollView: View {
                 .updating($isTouching) { _, isTouching, _ in isTouching = true }
                 .onChanged { value in
                     guard pinchStart == nil else { return }
+                    let change = change ?? Self.changeByKeys
+                    self.change = change
                     let start = position(value.startLocation)
                     if drag == nil, hypot(value.translation.width, value.translation.height) < NoteDrag.minimumDistance {
-                        if hold == nil { beginHold(at: start) }
+                        if hold == nil { beginHold(at: start, change: change) }
                         return
                     }
                     hold?.cancel()
-                    guard let drag = drag ?? model.beginDrag(at: start, layout: layout) else { return }
+                    guard let drag = drag ?? model.beginDrag(at: start, layout: layout, change: change) else { return }
                     move(drag, to: position(value.location))
                 }
                 .onEnded { value in
@@ -266,7 +299,7 @@ struct PianoRollView: View {
                     if drag != nil {
                         end(at: position(value.location))
                     } else if !isHeld {
-                        model.tap(at: position(value.startLocation), layout: layout)
+                        model.tap(at: position(value.startLocation), layout: layout, change: change ?? .replace)
                     }
                 })
             .onChange(of: isTouching) { isTouching in
@@ -274,20 +307,30 @@ struct PianoRollView: View {
                 hold?.cancel()
                 hold = nil
                 isHeld = false
+                change = nil
                 // Those that ended have none any more.
                 cancelDrag()
             }
     }
 
     /// Selects the note under a finger that stays, without going on to its lyric.
-    private func beginHold(at point: CGPoint) {
+    private func beginHold(at point: CGPoint, change: SelectionChange) {
         hold = Task {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, drag == nil, model.settings.tool == .select || model.settings.tool == .draw,
                   layout.hit(at: point, in: model.document.score.notes) != nil else { return }
             isHeld = true
-            model.tap(at: point, layout: layout, isLong: true)
+            model.tap(at: point, layout: layout, isLong: true, change: change)
         }
+    }
+
+    private static var changeByKeys: SelectionChange {
+        #if os(macOS)
+        let keys = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+        return keys.contains(.command) ? .toggle : keys.contains(.shift) ? .extend : .replace
+        #else
+        return .replace
+        #endif
     }
 
     private var takesAllTouches: Bool {
@@ -361,6 +404,7 @@ struct PianoRollView: View {
 
     // MARK: Next to the notes
 
+    #if !os(macOS)
     @ViewBuilder
     private func noteBar(grid: CGSize) -> some View {
         if drag == nil, pinchStart == nil, model.lyricIndex == nil, !model.isBarHidden, model.settings.tool != .drawPitch, grid.height >= 130,
@@ -393,6 +437,7 @@ struct PianoRollView: View {
         if model.status.isTempoWrong { frames.append(CGRect(x: grid.width - 380, y: 4 + 38 * CGFloat(frames.count), width: 380, height: 40)) }
         return frames
     }
+    #endif
 
     /// What is wrong with the song, at the top right.
     private var notices: some View {

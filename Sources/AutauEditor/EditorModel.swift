@@ -126,6 +126,12 @@ public final class EditorModel: ObservableObject {
     public var isPositionMissing: (() -> Bool)?
     /// Goes up with each song that is opened here.
     @Published private(set) var openedSongs = 0
+    /// Goes up each time the cursor is moved, for having it in sight.
+    @Published private(set) var cursorMoves = 0
+    /// The file that this song was read from, and which of its parts it is. Not saved.
+    @Published private(set) var file: (url: URL, part: Int)?
+    /// The file that `parts` are of.
+    private var partsFile: URL?
 
     /// - Parameter player: where no host plays the song.
     public init(instrument: Instrument, player: (any EditorPlayer)? = nil) {
@@ -266,6 +272,7 @@ public final class EditorModel: ObservableObject {
     /// Goes on from there when playing.
     func moveCursor(to seconds: Double) {
         cursor = max(0, seconds)
+        cursorMoves += 1
         guard status.isPlaying else { return }
         // Beyond the end of a part there is only the rest of the song.
         if let end = part?.end, cursor >= self.seconds(atTick: end) { part = nil }
@@ -275,6 +282,11 @@ public final class EditorModel: ObservableObject {
     func moveCursor(bySteps steps: Int) {
         let step = settings.gridStep.rawValue
         moveCursor(to: seconds(atTick: max(0, settings.gridStep.rounded(Double(cursorTick)) + steps * step)))
+    }
+
+    func moveCursor(toNextBar isNext: Bool) {
+        let tick = max(0, timeAxis.tick(atMilliseconds: playhead * 1000)), end = PianoRollLayout.end(of: document.score)
+        moveCursor(to: seconds(atTick: PianoRollLayout.bar(nextTo: tick, isNext: isNext, end: end, isPlaying: status.isPlaying)))
     }
 
     /// What looping goes round: what was chosen, or the whole song up to the end of its last bar.
@@ -389,14 +401,14 @@ public final class EditorModel: ObservableObject {
     }
 
     /// - Parameter isLong: only selects, where a short tap may do more.
-    func tap(at point: CGPoint, layout: PianoRollLayout, isLong: Bool = false) {
+    func tap(at point: CGPoint, layout: PianoRollLayout, isLong: Bool = false, change: SelectionChange = .replace) {
         endLyric()
         switch settings.tool {
         case .pitchPoint: return apply(content.tappedPitch(at: point, layout: layout, timeAxis: timeAxis))
         case .drawPitch: return
         case .select, .draw: break
         }
-        switch content.tapped(at: point, layout: layout, settings: settings) {
+        switch content.tapped(at: point, layout: layout, settings: settings, change: change) {
         case .content(let content):
             apply(content)
             guideNote(content.singleNote.map { content.score.notes[$0].tone }, for: 0.25)
@@ -404,14 +416,14 @@ public final class EditorModel: ObservableObject {
         }
     }
 
-    func beginDrag(at point: CGPoint, layout: PianoRollLayout) -> (any EditorDrag)? {
+    func beginDrag(at point: CGPoint, layout: PianoRollLayout, change: SelectionChange = .replace) -> (any EditorDrag)? {
         endLyric()
         switch settings.tool {
         case .pitchPoint: return PitchPointDrag(from: point, content: content, layout: layout, timeAxis: timeAxis)
         case .drawPitch: return PitchStroke(from: point, content: content, layout: layout, settings: settings)
         case .select, .draw:
             if hasVibratoHandles, let drag = VibratoDrag(from: point, content: content, layout: layout) { return drag }
-            let drag = NoteDrag(from: point, content: content, layout: layout, settings: settings)
+            let drag = NoteDrag(from: point, content: content, layout: layout, settings: settings, change: change)
             // So that undoing the drag leaves the note selected.
             selection = drag.selection
             return drag
@@ -652,27 +664,54 @@ public final class EditorModel: ObservableObject {
     /// Reads a UST, USTX or MIDI file. Asks which part to take when there are several.
     public func openSong(_ url: URL) {
         keepAccess(to: url)
+        guard let song = read(url) else { return }
+        partsFile = url
+        singing = song.parts.indices.map(song.singing)
+        parts = song.parts
+        // Nothing to choose from.
+        if parts.count == 1 { openPart(at: 0) }
+    }
+
+    /// Takes the song from its file again, which another program may have changed. One step to undo.
+    func reloadFile() {
+        endLyric()
+        guard let file, let song = read(file.url) else { return }
+        guard song.parts.indices.contains(file.part) else {
+            message = "\(file.url.lastPathComponent) に、開いていたパートがもうありません。"
+            return
+        }
+        stop()
+        preview = nil
+        let old = selection
+        lyricIndex = nil
+        aliasPlace = nil
+        selection = []
+        pitchPoint = nil
+        // Where songs are kept, it may have been given another name.
+        var score = song.parts[file.part].limited
+        score.name = document.score.name
+        instrument.setSong(score, singing: song.singing(ofPart: file.part), selection: old)
+        refresh()
+    }
+
+    private func read(_ url: URL) -> SongFile.Song? {
         do {
             let song = try SongFile.load(contentsOf: url)
-            message = ""
-            if song.parts.count == 1 {
-                openPart(song.parts[0], singing: song.singing(ofPart: 0))
-            } else {
-                singing = song.parts.indices.map(song.singing)
-                parts = song.parts
-            }
             let omissions = SongFile.Omission.allCases.filter(song.omissions.contains).map(\.title)
-            if !omissions.isEmpty {
-                message = "\(url.lastPathComponent) のうち、\(omissions.joined(separator: "、"))はまだ反映できません。"
-            }
+            message = omissions.isEmpty ? "" : "\(url.lastPathComponent) のうち、\(omissions.joined(separator: "、"))はまだ反映できません。"
+            return song
         } catch {
             message = "\(url.lastPathComponent) を読めません: \(error)"
+            return nil
         }
     }
 
     func openPart(at index: Int) {
         guard parts.indices.contains(index) else { return }
+        let count = openedSongs
         openPart(parts[index], singing: singing[index])
+        // An app may not have been able to keep it.
+        if openedSongs != count { file = partsFile.map { ($0, index) } }
     }
 
     func openPart(_ score: Score, singing: SongFile.Singing = .init()) {
@@ -702,6 +741,7 @@ public final class EditorModel: ObservableObject {
         stop()
         cursor = 0
         preview = nil
+        file = nil
         forgetPlaces()
     }
 

@@ -45,6 +45,49 @@ struct NoteEditingTests {
         #expect(tapped(both!, point(100, 60), settings)?.selection == [1])
     }
 
+    @Test func keysAddToTheSelection() {
+        func tapped(_ content: EditorContent, _ point: CGPoint, _ change: SelectionChange, _ settings: EditorSettings? = nil) -> EditorContent? {
+            guard case .content(let result) = content.tapped(at: point, layout: layout, settings: settings ?? self.settings, change: change) else { return nil }
+            return result
+        }
+        var first = content
+        first.selection = [0]
+        #expect(tapped(first, point(1500, 64), .toggle)?.selection == [0, 2])
+        // Also the only one, whose lyric is not meant then.
+        #expect(tapped(first, point(100, 60), .toggle)?.selection == [])
+        #expect(tapped(first, point(1500, 64), .extend)?.selection == [0, 1, 2])
+        #expect(tapped(content, point(600, 62), .extend)?.selection == [1])
+        var last = content
+        last.selection = [2]
+        #expect(tapped(last, point(600, 62), .extend)?.selection == [1, 2])
+        // Next to the notes nothing is lost, and nothing is written.
+        var pen = settings
+        pen.tool = .draw
+        #expect(tapped(first, point(1000, 70), .extend) == first && tapped(first, point(1000, 70), .toggle, pen) == first)
+
+        func dragged(from start: CGPoint, to end: CGPoint, _ settings: EditorSettings) -> EditorContent {
+            NoteDrag(from: start, content: first, layout: layout, settings: settings, change: .toggle).content(at: end)
+        }
+        #expect(dragged(from: point(1300, 66), to: point(1500, 63), settings).selection == [0, 2])
+        let withPen = dragged(from: point(1300, 66), to: point(1500, 63), pen)
+        #expect(withPen.selection == [0, 2] && withPen.score == content.score)
+        // On a note, it moves with the others.
+        #expect(dragged(from: point(600, 62), to: point(600, 63), settings).score.notes.map(\.tone) == [61, 63, 64])
+        let all = NoteDrag(from: point(1500, 64), content: first, layout: layout, settings: settings, change: .extend)
+        #expect(all.selection == [0, 1, 2])
+    }
+
+    @Test func barsToGoTo() {
+        func bar(_ tick: Int, _ isNext: Bool, isPlaying: Bool = false) -> Int {
+            PianoRollLayout.bar(nextTo: tick, isNext: isNext, end: 4000, isPlaying: isPlaying)
+        }
+        #expect([0, 100, 1920, 2000].map { bar($0, false) } == [0, 0, 0, 1920])
+        #expect([0, 100, 1920, 2000].map { bar($0, true) } == [1920, 1920, 3840, 3840])
+        // Not beyond the bar that the song ends in, and never back.
+        #expect([3840, 5000, 5760, 9000].map { bar($0, true) } == [5760, 5760, 5760, 9000])
+        #expect(bar(2000, false, isPlaying: true) == 0 && bar(2500, false, isPlaying: true) == 1920)
+    }
+
     @Test func tapsDraw() {
         var settings = settings
         settings.tool = .draw

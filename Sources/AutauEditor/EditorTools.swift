@@ -21,8 +21,11 @@ struct EditorTools: View {
                 HStack(spacing: 8) {
                     switch model.settings.tool {
                     case .select:
+                        // With a mouse, dragging and the keys do the same.
+                        #if !os(macOS)
                         toggle("複数選択", "オンの間は、タップで音符を選択に足し引きし、なぞった範囲の音符を選びます。オフのときも、何もない所を長押ししてからなぞると範囲を選べます。",
                                isOn: $model.settings.selectsSeveral)
+                        #endif
                     case .draw: length
                     case .pitchPoint: pitchPointSettings
                     case .drawPitch: pitchPenSettings
@@ -89,7 +92,7 @@ struct EditorTools: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(tool.title)
+                .help(tool.explanation.map { "\(tool.title)。\($0)" } ?? tool.title)
                 .accessibilityLabel(tool.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
@@ -112,10 +115,10 @@ struct EditorTools: View {
             }
         } label: {
             let width = model.settings.grid.map(\.fraction) ?? "自動 \(model.settings.gridStep.fraction)"
-            Text(isNarrow ? width : "グリッド幅 \(width)").strikethrough(!model.settings.isSnapOn).monospacedDigit()
+            Text(width).strikethrough(!model.settings.isSnapOn).monospacedDigit()
         }
         .fixedSize()
-        .help("音符の位置と長さをそろえる細かさ")
+        .help("グリッド幅。音符の位置と長さをそろえる細かさ")
         .accessibilityLabel("グリッド幅: \(model.settings.gridStep.title)\(model.settings.isSnapOn ? "" : "、スナップなし")")
     }
 
@@ -202,6 +205,13 @@ private extension EditorTool {
         }
     }
 
+    var explanation: String? {
+        #if os(macOS)
+        if self == .select { return "ドラッグで囲んだ音符を選びます。Shift を押しながらクリックすると、そこまでの音符をまとめて選び、⌘ を押しながらクリックすると、1 つずつ足し引きします。" }
+        #endif
+        return nil
+    }
+
     /// Among other tools.
     var shortTitle: String { title.replacingOccurrences(of: "ツール", with: "") }
 }
@@ -235,7 +245,7 @@ struct Explanation: View {
     }
 }
 
-private extension PitchPoint.Shape {
+extension PitchPoint.Shape {
     var title: String {
         switch self {
         case .sineInOut: "イーズイン/アウト"

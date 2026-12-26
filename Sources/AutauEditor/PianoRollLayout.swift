@@ -102,6 +102,14 @@ struct PianoRollLayout: Equatable {
                        y: min(max(y(ofTone: middle) + (rowHeight - visibleHeight) / 2, 0), max(0, height - visibleHeight)))
     }
 
+    /// The start of the bar for going back or on by one, within the song. While it plays, one that has only just begun
+    /// is left behind too, so that going back twice gets further.
+    static func bar(nextTo tick: Int, isNext: Bool, end: Int, isPlaying: Bool = false) -> Int {
+        let bar = quartersPerBar * TimeAxis.ticksPerQuarter
+        if isNext { return max(tick, min(tick / bar + 1, (end + bar - 1) / bar) * bar) }
+        return max(0, tick - 1 - (isPlaying ? TimeAxis.ticksPerQuarter : 0)) / bar * bar
+    }
+
     /// Bar and beat, from 1.
     static func place(ofTick tick: Int) -> String {
         let bar = quartersPerBar * TimeAxis.ticksPerQuarter

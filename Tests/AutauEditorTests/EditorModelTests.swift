@@ -107,6 +107,72 @@ struct EditorModelTests {
         func setMetronome(_ isOn: Bool) {}
     }
 
+    private func titles(_ items: [NoteMenuItem]) -> [String] { items.filter(\.isEnabled).map(\.title).filter { !$0.isEmpty } }
+
+    private func choose(_ title: String, in items: [NoteMenuItem]) throws {
+        let item = try #require(items.first { $0.title == title })
+        if case .action(let action) = item.kind { action() } else { Issue.record("not an action") }
+    }
+
+    @Test func menuOfNotes() throws {
+        let model = EditorModel(instrument: Instrument()), layout = PianoRollLayout()
+        model.openPart(Score(notes: notes))
+        func place(_ tick: Double, _ tone: Int) -> CGPoint { CGPoint(x: layout.x(ofTick: tick), y: layout.y(ofTone: tone) + 5) }
+        model.change { $0.selection = [0, 1] }
+        // One of those that are selected stands for all.
+        try choose("コピー", in: model.menu(at: place(600, 62), layout: layout))
+        #expect(model.selection == [0, 1] && model.clipboard.count == 2)
+        #expect(model.menu(at: place(1000, 64), layout: layout).count > 5 && model.selection == [2])
+        // Not even with the pen does anything get written.
+        model.settings.tool = .draw
+        let empty = model.menu(at: place(3000, 70), layout: layout)
+        #expect(titles(empty) == ["再生位置に貼り付け", "すべて選択"] && model.selection.isEmpty && model.document.score.notes == notes)
+        try choose("すべて選択", in: empty)
+        try choose("削除", in: model.menu(at: place(600, 62), layout: layout))
+        #expect(model.document.score.notes.isEmpty)
+    }
+
+    @Test func menuOfPitchPoints() throws {
+        let model = EditorModel(instrument: Instrument()), layout = PianoRollLayout()
+        model.openPart(Score(notes: notes))
+        model.settings.tool = .pitchPoint
+        let first = model.document.score.pitchPointPlaces(timeAxis: model.timeAxis)[1][0]
+        let items = model.menu(at: layout.position(of: first), layout: layout)
+        #expect(model.pitchPoint == PitchPointIndex(note: 1, point: 0))
+        #expect(titles(items) == ["カーブ形状", "前の音符にスナップ", "ピッチベンドをリセット"])
+        var shapes: [NoteMenuItem] = []
+        if case .submenu(let items) = items[0].kind { shapes = items }
+        #expect(shapes.filter(\.isOn).count == 1)
+        try choose("直線", in: shapes)
+        #expect(model.document.score.notes[1].pitchPoints[0].shape == .linear)
+        model.settings.tool = .drawPitch
+        #expect(model.menu(at: layout.position(of: first), layout: layout).isEmpty)
+    }
+
+    @Test func readsTheFileAgain() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("autau-\(UUID().uuidString).ust")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func write(_ lyric: String) throws {
+            try "[#SETTING]\nTempo=120\n[#0000]\nLength=480\nLyric=\(lyric)\nNoteNum=60\n[#TRACKEND]\n".write(to: url, atomically: true, encoding: .utf8)
+        }
+        let model = EditorModel(instrument: Instrument())
+        #expect(model.file == nil)
+        try write("a")
+        model.openSong(url)
+        #expect(model.file?.url == url && model.document.score.notes.map(\.lyric) == ["a"])
+        let name = model.document.score.name, count = model.openedSongs
+        try write("i")
+        model.reloadFile()
+        #expect(model.document.score.notes.map(\.lyric) == ["i"] && model.document.score.name == name && model.openedSongs == count)
+        model.undo()
+        #expect(model.document.score.notes.map(\.lyric) == ["a"])
+        try FileManager.default.removeItem(at: url)
+        model.reloadFile()
+        #expect(model.document.score.notes.map(\.lyric) == ["a"] && !model.message.isEmpty)
+        model.open(Instrument.Document())
+        #expect(model.file == nil)
+    }
+
     @Test func playsParts() {
         let player = RecordingPlayer(), model = EditorModel(instrument: Instrument(), player: player)
         model.openPart(Score(notes: notes))

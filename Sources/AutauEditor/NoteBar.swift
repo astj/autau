@@ -1,8 +1,8 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && !os(macOS)
 import AutauCore
 import SwiftUI
 
-/// What can be done with the selected notes or pitch points, next to them.
+/// What can be done with the selected notes or pitch points, next to them. A Mac has a menu for it (`NoteMenu`).
 struct NoteBar: View {
     @ObservedObject var model: EditorModel
 

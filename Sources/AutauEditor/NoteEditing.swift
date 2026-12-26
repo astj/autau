@@ -106,6 +106,15 @@ struct EditorContent: Equatable {
     var pitchPoint: PitchPointIndex?
 }
 
+/// What choosing notes does to those that are selected already. By the keys that are held, as in OpenUtau.
+enum SelectionChange {
+    case replace
+    /// Takes one note in or out, or adds those in a rectangle.
+    case toggle
+    /// Goes on up to a note, or adds those in a rectangle.
+    case extend
+}
+
 /// What a tap comes to.
 enum TapResult: Equatable {
     case content(EditorContent)
@@ -113,16 +122,21 @@ enum TapResult: Equatable {
 }
 
 extension EditorContent {
-    func tapped(at point: CGPoint, layout: PianoRollLayout, settings: EditorSettings) -> TapResult {
+    func tapped(at point: CGPoint, layout: PianoRollLayout, settings: EditorSettings, change: SelectionChange = .replace) -> TapResult {
         var result = self
         if let index = layout.hit(at: point, in: score.notes)?.index {
-            if settings.isSelectingSeveral {
+            if change == .extend {
+                result.extendSelection(to: index)
+            } else if change == .toggle || settings.isSelectingSeveral {
                 result.selection.formSymmetricDifference([index])
             } else if selection == [index] {
                 return .editLyric(index)
             } else {
                 result.selection = [index]
             }
+        } else if change != .replace {
+            // Missing a note should not lose the others.
+            return .content(self)
         } else if settings.tool == .draw {
             let start = max(0, settings.step.roundedDown(layout.tick(atX: point.x)))
             result.draw(from: start, to: start + settings.drawnLength, tone: layout.tone(atY: point.y))
@@ -130,6 +144,11 @@ extension EditorContent {
             result.selection = []
         }
         return .content(result)
+    }
+
+    /// Selects all from the selected notes to another one.
+    mutating func extendSelection(to index: Int) {
+        selection.formUnion(IndexSet(min(selection.first ?? index, index)...max(selection.last ?? index, index)))
     }
 
     /// Adds a note and selects it. There is one voice, so the note before ends where it starts, and it ends where the
@@ -273,26 +292,31 @@ struct NoteDrag {
     private let content: EditorContent
     private let layout: PianoRollLayout
     private let settings: EditorSettings
+    /// Whether a rectangle adds to what is selected.
+    private let adds: Bool
 
-    init(from start: CGPoint, content: EditorContent, layout: PianoRollLayout, settings: EditorSettings) {
+    init(from start: CGPoint, content: EditorContent, layout: PianoRollLayout, settings: EditorSettings, change: SelectionChange = .replace) {
         self.start = start
         self.layout = layout
         self.settings = settings
+        adds = change != .replace
         var content = content
         if let hit = layout.hit(at: start, in: content.score.notes) {
-            if !content.selection.contains(hit.index) {
-                content.selection = settings.isSelectingSeveral ? content.selection.union([hit.index]) : [hit.index]
+            if change == .extend {
+                content.extendSelection(to: hit.index)
+            } else if !content.selection.contains(hit.index) {
+                content.selection = adds || settings.isSelectingSeveral ? content.selection.union([hit.index]) : [hit.index]
             }
             kind = hit.part == .end ? .resize(hit.index) : .move(hit.index)
         } else {
-            kind = settings.tool == .draw ? .draw : .range
+            kind = settings.tool == .draw && !adds ? .draw : .range
         }
         self.content = content
     }
 
     /// Selects with a rectangle, also when it begins on a note.
     init(rangeFrom start: CGPoint, content: EditorContent, layout: PianoRollLayout, settings: EditorSettings) {
-        (self.start, self.content, self.layout, self.settings) = (start, content, layout, settings)
+        (self.start, self.content, self.layout, self.settings, adds) = (start, content, layout, settings, false)
         kind = .range
     }
 
@@ -333,7 +357,8 @@ struct NoteDrag {
             }
         case .range:
             let range = range(to: point)!
-            result.selection = IndexSet(content.score.notes.indices.filter { layout.frame(of: content.score.notes[$0]).intersects(range) })
+            let inside = IndexSet(content.score.notes.indices.filter { layout.frame(of: content.score.notes[$0]).intersects(range) })
+            result.selection = adds ? content.selection.union(inside) : inside
         case .draw:
             let from = max(0, settings.step.roundedDown(layout.tick(atX: min(start.x, point.x))))
             let to = settings.step.rounded(layout.tick(atX: max(start.x, point.x)))
