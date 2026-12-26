@@ -87,12 +87,15 @@ struct ReferenceTests {
     }
 
     /// With the voicebank and phonemizer the song is for.
-    func renderer(for name: String, withR11: Bool = false) -> Renderer {
+    func renderer(for name: String, engine: Renderer.Engine = .worldlineR) -> Renderer {
         let song = (SampleSongs.all + SampleSongs.random).first { $0.name == name }!
-        if withR11 {
-            return Self.r11Renderers![song.voicebank]![song.isJapanese ? 0 : 1]
-        }
-        return Renderer(voicebank: TestData.voicebanks[song.voicebank]!, phonemizer: song.isJapanese ? JapanesePhonemizer() : LyricPhonemizer())
+        return Renderer(voicebank: TestData.voicebanks[song.voicebank]!,
+                        phonemizer: song.isJapanese ? JapanesePhonemizer() : LyricPhonemizer(), engine: engine)
+    }
+
+    private func r11Renderer(for name: String) -> Renderer {
+        let song = (SampleSongs.all + SampleSongs.random).first { $0.name == name }!
+        return Self.r11Renderers![song.voicebank]![song.isJapanese ? 0 : 1]
     }
 
     func load(_ song: String, from folder: String = "ref") throws -> (Score, ReferenceDump) {
@@ -189,7 +192,7 @@ struct ReferenceTests {
     }
 
     @Test(.enabled(if: referenceRoot != nil && hnsepRoot != nil), arguments: songs) func audioMatchesWithR11(_ song: String) throws {
-        try compareAudio(song, renderer: renderer(for: song, withR11: true), folder: "ref11")
+        try compareAudio(song, renderer: r11Renderer(for: song), folder: "ref11")
     }
 
     private func compareAudio(_ song: String, renderer: Renderer, folder: String) throws {
@@ -202,20 +205,25 @@ struct ReferenceTests {
         for (phrase, other) in zip(renderer.phrases(of: score).phrases, dump.phrases) {
             let rendered = try renderer.render(phrase, seed: other.seed.flatMap { UInt64($0) } ?? 0)
             #expect(rendered.start == other.offset)
-            let levels = stride(from: 0, to: rendered.samples.count, by: 441).map { start in
-                let chunk = rendered.samples[start..<min(start + 441, rendered.samples.count)]
+            try compare(rendered.samples, levels: other.levels, path: "\(folder)/\(song)/\(other.samples)")
+        }
+    }
+
+    private func compare(_ samples: [Float], levels: [Double]?, path: String) throws {
+        if let levels {
+            let actual = stride(from: 0, to: samples.count, by: 441).map { start in
+                let chunk = samples[start..<min(start + 441, samples.count)]
                 return (chunk.reduce(0) { $0 + Double($1) * Double($1) } / Double(chunk.count)).squareRoot()
             }
-            #expect(levels.count == other.levels.count)
-            #expect(worst(levels, other.levels) < 1e-3)
-
-            guard let referenceRoot else { continue }
-            let file = referenceRoot.appendingPathComponent("\(folder)/\(song)/\(other.samples)")
-            let expected = try Data(contentsOf: file).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-            #expect(rendered.samples.count == expected.count)
-            // In steps of 16 bits. Unvoiced sounds move by up to 5 when the input changes by no more than rounding.
-            #expect(zip(rendered.samples, expected).allSatisfy { abs($0 - $1) < 8.0 / 32768 })
+            #expect(actual.count == levels.count)
+            #expect(worst(actual, levels) < 1e-3)
         }
+        guard let referenceRoot else { return }
+        let file = referenceRoot.appendingPathComponent(path)
+        let expected = try Data(contentsOf: file).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        #expect(samples.count == expected.count)
+        // In steps of 16 bits. Unvoiced sounds move by up to 5 when the input changes by no more than rounding.
+        #expect(zip(samples, expected).allSatisfy { abs($0 - $1) < 8.0 / 32768 }, "\(path)")
     }
 
     private func equal<T: Equatable>(_ a: [T], _ b: [T]) -> Bool { a == b }

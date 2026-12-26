@@ -97,15 +97,17 @@ struct Worldline {
         return features
     }
 
-    /// - Parameter seed: of the noise, for the engine that makes its own.
-    func synthesize(_ features: Features, voice: Voice, seed: UInt64) -> [Float] {
+    /// - Parameters:
+    ///   - seed: of the noise, for the engine that makes its own.
+    ///   - tension, voicing: from 0 to 1, the same all the way; these change nothing.
+    func synthesize(_ features: Features, voice: Voice, seed: UInt64, tension: Double = 0.5, voicing: Double = 1) -> [Float] {
         let count = features.count
         let (bins, fftSize, sampleRate) = (Int32(Self.bins), Int32(Self.fftSize), Int32(Self.sampleRate))
         var features = features
         var voice = voice
         var output = [Double](repeating: 0, count: Int(WorldSynthesisSampleCount(Int32(count), frameMs, sampleRate)))
-        var tension = [Double](repeating: 0.5, count: count)
-        var voicing = [Double](repeating: 1, count: count)
+        var tension = [Double](repeating: tension, count: count)
+        var voicing = [Double](repeating: voicing, count: count)
         if usesHarmonics {
             _ = WorldSynthesisContinuousNoise(&features.f0, Int32(count), &features.spectrum, &features.harmonicSpectrum, &features.aperiodicity,
                                               &voice.stretch, fftSize, Int32(hopSize), sampleRate, seed, &output,

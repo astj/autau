@@ -14,6 +14,21 @@ public final class Renderer: Sendable {
         case worldlineR
         /// WORLDLINE-R1.1, which takes the noise of a voice apart from the rest.
         case worldlineR11(HarmonicSeparator)
+
+        /// What analyzes the samples, and tells how long and how fine phrases may be.
+        var worldline: Worldline {
+            switch self {
+            case .worldlineR: .r
+            case .worldlineR11: .r11
+            }
+        }
+
+        var separator: HarmonicSeparator? {
+            switch self {
+            case .worldlineR: nil
+            case .worldlineR11(let separator): separator
+            }
+        }
     }
 
     public static let sampleRate = Worldline.sampleRate
@@ -22,8 +37,7 @@ public final class Renderer: Sendable {
 
     public let voicebank: Voicebank
     public let phonemizer: any Phonemizer
-    private let engine: Worldline
-    private let separator: HarmonicSeparator?
+    public let engine: Engine
     /// Decoded samples with their pitch and harmonic part, which take longer to find than the rest of a segment.
     private let sources = LimitedCache<URL, SourceSample>(limit: CacheLimit.bytes)
     private let analyses = AnalysisCache(limit: CacheLimit.bytes)
@@ -31,10 +45,7 @@ public final class Renderer: Sendable {
     public init(voicebank: Voicebank, phonemizer: any Phonemizer = LyricPhonemizer(), engine: Engine = .worldlineR) {
         self.voicebank = voicebank
         self.phonemizer = phonemizer
-        switch engine {
-        case .worldlineR: (self.engine, separator) = (.r, nil)
-        case .worldlineR11(let separator): (self.engine, self.separator) = (.r11, separator)
-        }
+        self.engine = engine
     }
 
     public func phrases(of score: Score) -> (phrases: [Phrase], problems: [RenderProblem]) {
@@ -42,9 +53,10 @@ public final class Renderer: Sendable {
     }
 
     /// About how many bytes it takes to render a phrase.
-    func memory(for phrase: Phrase) -> Int { Int(phrase.lengthMs / 1000 * Double(engine.bytesPerSecond)) }
+    func memory(for phrase: Phrase) -> Int { Int(phrase.lengthMs / 1000 * Double(engine.worldline.bytesPerSecond)) }
 
-    /// At the level the engine gives it. Fails when a sample cannot be read or its oto entry leaves nothing of it.
+    /// At the level the engine gives it. The phrase has to be from `phrases(of:)` of a renderer with the same engine.
+    /// Fails when a sample cannot be read or its oto entry leaves nothing of it.
     public func render(_ phrase: Phrase) throws -> RenderedPhrase {
         try render(phrase, seed: phrase.seed)
     }
@@ -52,18 +64,22 @@ public final class Renderer: Sendable {
     /// - Parameter seed: of the noise that WORLDLINE-R1.1 makes.
     func render(_ phrase: Phrase, seed: UInt64) throws -> RenderedPhrase {
         let segments = try phrase.segments.map { segment in
-            do {
-                let source = try sources.value(for: segment.file, bytes: \.bytes) {
-                    try SourceSample(contentsOf: segment.file, separator: separator)
-                }
-                return try AnalyzedSegment(segment, source: source, cache: analyses)
-            } catch {
-                throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
-            }
+            try withSource(segment) { try AnalyzedSegment(segment, source: $0, cache: analyses) }
         }
-        let (features, voice) = engine.blend(segments, f0: phrase.f0)
-        let samples = engine.synthesize(features, voice: voice, seed: seed)
+        let (features, voice) = engine.worldline.blend(segments, f0: phrase.f0)
+        let samples = engine.worldline.synthesize(features, voice: voice, seed: seed)
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)
+    }
+
+    /// Errors tell which sample they are about.
+    private func withSource<T>(_ segment: Phrase.Segment, _ body: (SourceSample) throws -> T) throws -> T {
+        do {
+            return try body(sources.value(for: segment.file, bytes: \.bytes) {
+                try SourceSample(contentsOf: segment.file, separator: engine.separator)
+            })
+        } catch {
+            throw RenderError(alias: segment.alias, file: segment.file, underlying: error)
+        }
     }
 
     /// Renders a whole song at the level of OpenUtau, using all cores. Audio from before the start of the song is cut off.

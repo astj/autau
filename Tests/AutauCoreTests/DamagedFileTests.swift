@@ -48,8 +48,11 @@ struct DamagedFileTests {
         return data
     }()
 
+    /// Each reads and stretches samples in its own way.
+    private static let engines: [Renderer.Engine] = [.worldlineR, .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8)))]
+
     private func problems(oto: String = oto, ust: String = ust, wav: Data = wav, frq: Data? = nil,
-                          withR11: Bool = false) throws -> [RenderProblem] {
+                          engine: Renderer.Engine = .worldlineR) throws -> [RenderProblem] {
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data(oto.utf8).write(to: directory.appendingPathComponent("oto.ini"))
@@ -57,8 +60,7 @@ struct DamagedFileTests {
         try frq?.write(to: directory.appendingPathComponent("a_wav.frq"))
         let score = try UST.parse(Data(ust.utf8))
         _ = try JSONEncoder().encode(score)
-        let renderer = Renderer(voicebank: try Voicebank(directory: directory),
-                                engine: withR11 ? .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8))) : .worldlineR)
+        let renderer = Renderer(voicebank: try Voicebank(directory: directory), engine: engine)
         let (phrases, problems) = renderer.phrases(of: score)
         for phrase in phrases {
             let rendered = try renderer.render(phrase)
@@ -68,15 +70,15 @@ struct DamagedFileTests {
     }
 
     @Test func undamaged() throws {
-        #expect(try problems().isEmpty)
-        #expect(try problems(frq: Self.frq).isEmpty)
-        #expect(try problems(withR11: true).isEmpty)
-        #expect(try problems(frq: Self.frq, withR11: true).isEmpty)
+        for engine in Self.engines {
+            #expect(try problems(engine: engine).isEmpty)
+            #expect(try problems(frq: Self.frq, engine: engine).isEmpty)
+        }
     }
 
-    @Test(arguments: [0, 1, 100, 219, 220, 221, 440, 441, 442, 882, 1000], [false, true]) func shortSamples(count: Int, withR11: Bool) throws {
+    @Test(arguments: [0, 1, 100, 219, 220, 221, 440, 441, 442, 882, 1000], engines.indices) func shortSamples(count: Int, engine: Int) throws {
         do {
-            _ = try problems(wav: WaveFile(samples: Array(Self.samples.prefix(count))).data(), withR11: withR11)
+            _ = try problems(wav: WaveFile(samples: Array(Self.samples.prefix(count))).data(), engine: Self.engines[engine])
         } catch let error as RenderError {
             #expect(error.underlying is AnalyzedSegment.Failure)
         }
@@ -109,7 +111,7 @@ struct DamagedFileTests {
             let which = Int.random(in: 0..<4, using: &random)
             _ = try? problems(oto: which == 0 ? damage(Self.oto, &random) : Self.oto, ust: which == 1 ? damage(Self.ust, &random) : Self.ust,
                               wav: which == 2 ? damage(Self.wav, header: 44, &random) : Self.wav,
-                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, withR11: i % 2 == 1)
+                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: Self.engines[i % Self.engines.count])
         }
     }
 

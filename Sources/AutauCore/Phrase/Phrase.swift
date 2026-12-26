@@ -84,8 +84,8 @@ public struct Phrase: Hashable, Sendable {
     private static let maximumDistanceMs = 3.0 * 60 * 60 * 1000
 
     /// Splits a score into phrases. Notes that cannot be sung are left out and reported in `problems`.
-    static func build(score: Score, voicebank: Voicebank, phonemizer: any Phonemizer, engine: Worldline = .r)
-        -> (phrases: [Phrase], problems: [RenderProblem]) {
+    static func build(score: Score, voicebank: Voicebank, phonemizer: any Phonemizer,
+                      engine: Renderer.Engine = .worldlineR) -> (phrases: [Phrase], problems: [RenderProblem]) {
         let score = score.limited
         let timeAxis = TimeAxis(tempos: score.tempos)
         let layout = NoteLayout.build(score.notes, timeAxis: timeAxis)
@@ -101,8 +101,8 @@ public struct Phrase: Hashable, Sendable {
         var start = 0
         for end in phonemes.indices.map({ $0 + 1 }) where end == phonemes.count || phonemes[end - 1].end != phonemes[end].position {
             let first = phonemes[start], last = phonemes[end - 1]
-            if last.endMs - first.positionMs + first.preutter <= engine.longestPhraseMs, max(abs(first.positionMs), abs(last.endMs)) <= maximumDistanceMs {
-                phrases.append(Phrase(phonemes[start..<end], score: score, layout: layout, timeAxis: timeAxis, frameMs: engine.frameMs))
+            if last.endMs - first.positionMs + first.preutter <= engine.worldline.longestPhraseMs, max(abs(first.positionMs), abs(last.endMs)) <= maximumDistanceMs {
+                phrases.append(Phrase(phonemes[start..<end], score: score, layout: layout, timeAxis: timeAxis, engine: engine))
             } else {
                 problems.append(RenderProblem(noteIndex: first.noteIndex, kind: .tooLong))
             }
@@ -112,9 +112,9 @@ public struct Phrase: Hashable, Sendable {
     }
 
     /// Beyond the highest MIDI note.
-    private static let maximumFrequency = 13_000.0
+    static let maximumFrequency = 13_000.0
 
-    private init(_ phonemes: ArraySlice<Phoneme>, score: Score, layout: [NoteLayout], timeAxis: TimeAxis, frameMs: Double) {
+    private init(_ phonemes: ArraySlice<Phoneme>, score: Score, layout: [NoteLayout], timeAxis: TimeAxis, engine: Renderer.Engine) {
         let first = phonemes.first!
         let last = phonemes.last!
         let start = first.positionMs - first.preutter
@@ -138,6 +138,7 @@ public struct Phrase: Hashable, Sendable {
         let pitches = PitchCurve.sample(layout, indices: notes, start: pitchStart,
                                         count: (last.end - pitchStart) / PitchCurve.interval + 1, timeAxis: timeAxis,
                                         deviation: score.pitchDeviation)
+        let frameMs = engine.worldline.frameMs
         f0 = (0..<Int((lengthMs / frameMs).rounded(.up))).map { frame in
             let tick = timeAxis.tick(atMilliseconds: start + Double(frame) * frameMs) - pitchStart
             let index = max(0, tick / PitchCurve.interval)
