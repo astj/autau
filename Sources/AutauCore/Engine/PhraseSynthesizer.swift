@@ -67,11 +67,19 @@ final class PhraseSynthesizer {
 
     /// Puts the recording of a segment there as it is.
     static func addDirect(_ segment: Phrase.Segment, envelope: [PhonemePlace.EnvelopePoint], source: SourceSample, to samples: inout [Float]) throws {
-        let part = part(of: segment)
-        let points = envelope.map { PhraseEnvelopePoint(x: Double($0.x), y: Double($0.y)) }
+        var part = part(of: segment)
+        // What there is no time for is left out; what there is too much time for starts later.
+        let left = max(0, part.skip), late = max(0, -part.skip)
+        part.offset += left
+        if part.cutoff < 0 {
+            part.cutoff += left
+            guard part.cutoff < 0 else { return }
+        }
+        part.position += late
+        let points = envelope.map { PhraseEnvelopePoint(x: Double($0.x) - late, y: Double($0.y)) }
         let result = PhraseApplyDirect(&samples, Int32(clamping: samples.count), source.samples, Int32(clamping: source.samples.count),
                                        part.offset, part.cutoff, part.position, points, Int32(points.count))
-        try check(result)
+        if result != kPhraseEmpty { try check(result) }
     }
 
     static func apply(_ gains: PhraseGains, to samples: inout [Float]) throws {

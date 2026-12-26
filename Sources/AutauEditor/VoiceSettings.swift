@@ -11,8 +11,8 @@ enum VibratoValue: CaseIterable, Sendable {
         case .length: 5...100
         case .depth: 5...200
         case .period: 50...500
-        case .fadeIn, .fadeOut, .shift: 0...100
-        case .drift, .volumeLink: -100...100
+        case .fadeIn, .fadeOut, .shift, .volumeLink: 0...100
+        case .drift: -100...100
         }
     }
 

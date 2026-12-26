@@ -29,6 +29,9 @@ struct VoiceView: View {
                         model.change { $0.set(value, for: item.expression) }
                     }
                 }
+                DirectRow(isOn: content.value(of: .direct) > 0, reset: content.isSet(.direct) ? { model.change { $0.set(nil, for: .direct) } } : nil) { isOn in
+                    model.change { $0.set(isOn ? 1 : 0, for: .direct) }
+                }
                 Divider()
                 if let vibrato = content.vibrato {
                     Toggle(isOn: Binding(get: { vibrato.length > 0 }, set: { isOn in model.change { $0.setVibrato(isOn: isOn) } })) {
@@ -90,7 +93,7 @@ private extension VibratoValue {
         case .fadeOut: .init("出", "%", "揺れが小さくなり始めてから、終わるまで。ビブラートの長さに対する割合です。")
         case .shift: .init("位相", "%", "揺れを波のどこから始めるか。1 周期に対する割合です。")
         case .drift: .init("高さ", "%", "揺れの中心を上下にずらす量。深さに対する割合です。")
-        case .volumeLink: .init("音量の連動", "%", "揺れに合わせて音量を小さくする量。0 で音量は変わりません。−にすると、小さくなるところが揺れの反対側になります。")
+        case .volumeLink: .init("音量の連動", "%", "揺れに合わせて音量を小さくする量。0 で音量は変わりません。")
         }
     }
 }
@@ -132,6 +135,22 @@ private struct ExplainedRow<Content: View>: View {
     }
 }
 
+private struct DirectRow: View {
+    var isOn: Bool
+    var reset: (() -> Void)?
+    var set: (Bool) -> Void
+
+    private static let label = ValueLabel("direct", "DIR", "録音を、音の高さも長さも変えずにそのまま鳴らします。息や効果音に使います。")
+
+    var body: some View {
+        ExplainedRow(label: Self.label, reset: reset) {
+            Toggle(Self.label.name, isOn: Binding(get: { isOn }, set: { set($0) }))
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 private struct ColorRow: View {
     var colors: [String]
     var color: String
@@ -142,7 +161,7 @@ private struct ColorRow: View {
 
     var body: some View {
         ExplainedRow(label: Self.label, reset: reset) {
-            Picker(Self.label.name, selection: Binding(get: { colors.contains(color) ? color : "" }, set: set)) {
+            Picker(Self.label.name, selection: Binding(get: { colors.contains(color) ? color : "" }, set: { set($0) })) {
                 ForEach(colors, id: \.self) { Text($0.isEmpty ? "標準" : $0).tag($0) }
             }
             .pickerStyle(.menu)

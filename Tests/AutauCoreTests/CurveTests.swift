@@ -92,6 +92,16 @@ struct CurveTests {
         #expect(try level(audio(57, [.direct: 1, .volume: 50]), 0.2..<0.4) / level(low, 0.2..<0.4) < 0.51)
     }
 
+    /// With little or much time for the consonant, the recording starts at the same place in all engines.
+    @Test(arguments: [Float(-40), 0, 40]) func directStartsInTime(_ preutter: Float) throws {
+        var score = Score(notes: [Note(position: 960, duration: 960, tone: 57, lyric: "か", expressions: [.direct: 1, .normalize: 0])])
+        score.changePhoneme(0, ofNoteAt: 0) { $0.preutter = preutter }
+        let phrase = try render(score), classic = try render(score, .classic(wavtool: .simple))
+        let count = min(phrase.count, classic.count)
+        #expect(level(phrase, 0.1..<0.3) > 0.01)
+        #expect(zip(phrase[2000..<count - 4000], classic[2000..<count - 4000]).allSatisfy { abs($0 - $1) < 0.02 })
+    }
+
     @Test func movedPhrasesSoundTheSame() throws {
         let renderer = Renderer(voicebank: TestData.voicebank)
         let sounds = try [0, 1920, 19200].map { ticks in
