@@ -33,6 +33,10 @@ bundle() {
 app=.build/autau.app
 unit="$app/PlugIns/AutauUnitExtension.appex"
 bundle "$app" AutauApp Info.plist
+cp ../LICENSE ../THIRD_PARTY_NOTICES.md "$app/"
+for kit in worldline-kit ou-classic-kit; do
+    cp ".build/checkouts/$kit/THIRD_PARTY_NOTICES.md" "$app/THIRD_PARTY_NOTICES-$kit.md"
+done
 if [ -n "${AUTAU_ONNX:-}" ]; then
     cp Frameworks/model.onnx Frameworks/LICENSE-* Frameworks/ThirdPartyNotices-onnxruntime.txt "$app/"
 fi
