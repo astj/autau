@@ -9,7 +9,7 @@ struct PianoRollView: View {
     @ObservedObject var model: EditorModel
     @Binding var layout: PianoRollLayout
 
-    private static let keyboardWidth: CGFloat = 48
+    static let keyboardWidth: CGFloat = 48
     private static let rulerHeight: CGFloat = 38
     private nonisolated static let space = "pianoRoll"
 
@@ -35,6 +35,19 @@ struct PianoRollView: View {
     @State private var shownSong: String?
 
     var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                roll
+                // Not where it would leave next to nothing for the notes, as over the keyboard of the screen.
+                if model.settings.isLaneShown, geometry.size.height >= LaneView.height + 90 {
+                    Divider()
+                    LaneView(model: model, roll: layout, left: offset.x) { scroll(to: CGPoint(x: $0, y: offset.y)) }
+                }
+            }
+        }
+    }
+
+    private var roll: some View {
         GeometryReader { geometry in
             let grid = CGSize(width: max(0, geometry.size.width - Self.keyboardWidth), height: max(0, geometry.size.height - Self.rulerHeight))
             ZStack(alignment: .topLeading) {
@@ -322,10 +335,7 @@ struct PianoRollView: View {
                 context.fill(Path(row), with: .color(colors.blackRow))
             }
         }
-        for line in lines {
-            let color = line.kind == .bar ? colors.barLine : line.kind == .beat ? colors.beatLine : colors.divisionLine
-            context.fill(Path(CGRect(x: layout.x(ofTick: Double(line.tick)) - 0.5, y: visible.minY, width: 1, height: visible.height)), with: .color(color))
-        }
+        colors.draw(lines, in: context, visible: visible, layout: layout)
     }
 
     private func drawNotes(in context: GraphicsContext, visible: CGRect, colors: PianoRollColors) {
@@ -468,7 +478,7 @@ struct PianoRollView: View {
     }
 }
 
-private struct PianoRollColors {
+struct PianoRollColors {
     let isDark: Bool
 
     var whiteRow: Color { color(0xFFFFFF, 0x2D3039) }
@@ -490,6 +500,13 @@ private struct PianoRollColors {
     var selected: Color { color(0x9CC8FF, 0x2C5C99) }
 
     func fill(isSelected: Bool, isProblem: Bool) -> Color { isSelected ? selected : isProblem ? problem : note }
+
+    func draw(_ lines: [PianoRollLayout.Line], in context: GraphicsContext, visible: CGRect, layout: PianoRollLayout) {
+        for line in lines {
+            let color = line.kind == .bar ? barLine : line.kind == .beat ? beatLine : divisionLine
+            context.fill(Path(CGRect(x: layout.x(ofTick: Double(line.tick)) - 0.5, y: visible.minY, width: 1, height: visible.height)), with: .color(color))
+        }
+    }
 
     private func color(_ light: UInt32, _ dark: UInt32) -> Color {
         let value = isDark ? dark : light

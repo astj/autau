@@ -48,7 +48,7 @@ struct VoiceView: View {
             .padding()
         }
         .frame(width: 500)
-        .frame(minHeight: 280, idealHeight: content.vibrato.map { $0.length > 0 ? 760 : 460 } ?? 460)
+        .frame(minHeight: 280, idealHeight: content.vibrato.map { $0.length > 0 ? 800 : 460 } ?? 460)
     }
 
     private static let expressions: [(expression: NoteExpression, label: ValueLabel)] = [
@@ -90,6 +90,7 @@ private extension VibratoValue {
         case .fadeOut: .init("出", "%", "揺れが小さくなり始めてから、終わるまで。ビブラートの長さに対する割合です。")
         case .shift: .init("位相", "%", "揺れを波のどこから始めるか。1 周期に対する割合です。")
         case .drift: .init("高さ", "%", "揺れの中心を上下にずらす量。深さに対する割合です。")
+        case .volumeLink: .init("音量の連動", "%", "揺れに合わせて音量を小さくする量。0 で音量は変わりません。−にすると、小さくなるところが揺れの反対側になります。")
         }
     }
 }

@@ -39,6 +39,12 @@ public final class Instrument: @unchecked Sendable {
             case .classic: [.volume, .velocity, .attack, .decay, .gender, .tension, .breathiness, .voicing]
             }
         }
+
+        /// What can be drawn that changes the sound, and the phonemes.
+        /// - Parameter resampler: what CLASSIC uses.
+        func lanes(resampler: ResamplerName) -> [LaneKind] {
+            self == .classic && resampler == .hifisampler ? [.phonemes, .curve(.dynamics)] : LaneKind.allCases
+        }
     }
 
     /// What can make the phonemes of CLASSIC, by OpenUtau's names and in its order.

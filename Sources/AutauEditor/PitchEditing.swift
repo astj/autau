@@ -159,24 +159,18 @@ struct PitchPointDrag: EditorDrag {
 
 /// Draws the pitch where the pen goes, or takes back what was drawn.
 struct PitchStroke: EditorDrag {
-    private static let interval = DrawnCurve.interval
-
     private let content: EditorContent
     private let layout: PianoRollLayout
     private let resets: Bool
     /// The pitch that what is drawn adds to.
     private let base: [PitchLine]
-    /// Where the pen was last.
-    private var last: CGPoint
-    /// What was drawn so far, one value for each interval from `first` on, which counts intervals too.
-    private var first: Int?
-    private var values: [Int] = []
+    private var stroke: CurveStroke
 
     init(from start: CGPoint, content: EditorContent, layout: PianoRollLayout, settings: EditorSettings) {
         self.content = content
         self.layout = layout
         resets = settings.pitchPen == .reset
-        last = start
+        stroke = CurveStroke(from: start, score: content.score, layout: layout)
         var score = content.score
         score.pitchDeviation = DrawnCurve()
         if !settings.overwritesPitch {
@@ -187,31 +181,56 @@ struct PitchStroke: EditorDrag {
     }
 
     mutating func content(at point: CGPoint) -> EditorContent {
-        add(point)
+        stroke.add(point) { [layout, base, resets] tick, y in
+            resets ? 0 : base.tone(at: tick).map { Int(((layout.pitch(atY: y) - $0) * 100).rounded()) }
+        }
         var result = content
         result.pitchPoint = nil
-        if let first {
-            result.score.pitchDeviation.replace(from: first * Self.interval, with: values)
-        }
+        stroke.draw(on: &result.score.pitchDeviation)
         return result
     }
+}
 
-    private mutating func add(_ point: CGPoint) {
-        func step(_ point: CGPoint) -> Int { Int((max(0, layout.tick(atX: point.x)) / Double(Self.interval)).rounded()) }
-        let from = step(last), to = step(point)
+/// The way of a pen, as values for a curve.
+struct CurveStroke {
+    private static let interval = DrawnCurve.interval
+
+    private let layout: PianoRollLayout
+    /// The last interval of the song.
+    private let end: Double
+    /// Where the pen was last.
+    private var last: CGPoint
+    /// What was drawn so far, one value for each interval from `first` on, which counts intervals too.
+    private var first: Int?
+    private var values: [Int] = []
+
+    init(from start: CGPoint, score: Score, layout: PianoRollLayout) {
+        self.layout = layout
+        end = (layout.tick(atX: layout.width(of: score)) / Double(Self.interval)).rounded()
+        last = start
+    }
+
+    /// Goes on to a point.
+    /// - Parameter value: for a tick and the height of the pen there; nil where nothing can be drawn, which ends the way.
+    mutating func add(_ point: CGPoint, value: (_ tick: Int, _ y: CGFloat) -> Int?) {
+        guard point.x.isFinite, point.y.isFinite, last.x.isFinite, last.y.isFinite else { return }
+        let from = step(at: last), to = step(at: point)
         for step in stride(from: from, through: to, by: from <= to ? 1 : -1) {
             // Where the pen was on its way there.
             let way = from == to ? 1 : CGFloat(step - from) / CGFloat(to - from)
-            let tone = layout.pitch(atY: last.y + (point.y - last.y) * way)
-            guard let value = value(at: step * Self.interval, tone: tone) else { return }
+            guard let value = value(step * Self.interval, last.y + (point.y - last.y) * way) else { return }
             set(value, at: step)
         }
         last = point
     }
 
-    private func value(at tick: Int, tone: Float) -> Int? {
-        if resets { return 0 }
-        return base.tone(at: tick).map { Int(((tone - $0) * 100).rounded()) }
+    func draw(on curve: inout DrawnCurve) {
+        guard let first else { return }
+        curve.replace(from: first * Self.interval, with: values)
+    }
+
+    private func step(at point: CGPoint) -> Int {
+        Int(min(max(0, layout.tick(atX: point.x) / Double(Self.interval)), end).rounded())
     }
 
     /// Steps come one next to the other.

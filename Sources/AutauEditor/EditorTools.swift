@@ -23,6 +23,10 @@ struct EditorTools: View {
                     .disabled(model.selection.isEmpty)
                 button("音符のプロパティ", "waveform.path") { isShowingVoice = true }
                     .popover(isPresented: $isShowingVoice) { VoiceView(model: model) }
+                Toggle(isOn: $model.settings.isLaneShown) { Image(systemName: "chart.xyaxis.line") }
+                    .toggleStyle(.button)
+                    .accessibilityLabel("音素とカーブ")
+                    .help("音素のタイミングと、dynamics などのカーブを、ピアノロールの下に出します。")
                 button("すべて選択", "checkmark.rectangle.stack") { model.selectAll() }
                     .keyboardShortcut(shortcut("a"))
                     .disabled(model.document.score.notes.isEmpty)
@@ -175,7 +179,7 @@ private extension EditorTool {
 }
 
 /// How a tool works, for where nothing shows on hovering.
-private struct ToolHelp: View {
+struct ToolHelp: View {
     var title: String
     var text: String
     @State private var isShown = false
