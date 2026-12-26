@@ -20,6 +20,7 @@ struct Phoneme {
     let noteIndex: Int
     /// The note, with the values that apply to this phoneme.
     let settings: Note
+    let change: PhonemeChange
     /// In ticks.
     var position: Int
     var duration = 0
@@ -101,11 +102,13 @@ struct Phoneme {
             nextStart = aliases.first.map { note.position + $0.position }
             result.append(aliases.map { alias in
                 var settings = layout[sung[k]].note
-                if !alias.isMain {
+                if alias.index != 0 {
                     settings.expressions[.velocity] = nil
                 }
                 settings.expressions.merge(alias.expressions) { $1 }
-                return Phoneme(alias: alias.alias, noteIndex: sung[k], settings: settings, position: note.position + alias.position)
+                let change = settings.phonemeChanges.first { $0.index == alias.index } ?? PhonemeChange(index: alias.index)
+                return Phoneme(alias: change.alias ?? alias.alias, noteIndex: sung[k], settings: settings, change: change,
+                               position: note.position + alias.position + change.offset)
             })
         }
         return result.reversed().flatMap { $0 }
@@ -144,12 +147,13 @@ struct Phoneme {
     /// Fits preutterance and overlap into the time the phoneme before leaves.
     private static func settleOverlap(of i: Int, in phonemes: inout [Phoneme], velocity: Float) {
         guard let oto = phonemes[i].oto else { return }
+        let change = (preutter: Double(phonemes[i].change.preutter), overlap: Double(phonemes[i].change.overlap))
         let stretch = pow(2, Double(1 - velocity / 100))
         var overlap = oto.overlap * stretch
         var preutter = oto.preutter * stretch
         guard i > 0 else {
-            phonemes[i].preutter = max(0, preutter)
-            phonemes[i].overlap = overlap
+            phonemes[i].preutter = max(0, preutter + change.preutter)
+            phonemes[i].overlap = overlap + change.overlap
             return
         }
         let previous = phonemes[i - 1]
@@ -176,7 +180,8 @@ struct Phoneme {
         if overlap < 0 {
             overlap = max(overlap, min(0, 35 - available + preutter))
         }
-        preutter = max(0, preutter)
+        preutter = max(0, preutter + change.preutter)
+        overlap += change.overlap
         if available - preutter < 5 {
             overlap = max(overlap, 5 - (available - preutter))
         }
@@ -193,10 +198,10 @@ struct Phoneme {
         let attack = score.value(.attack, of: settings)
         let decay = score.value(.decay, of: settings)
         let x0 = Float(-preutter)
-        let x1 = Float(max(Double(x0 + 5), Double(x0) + fadeIn))
+        let x1 = Float(max(Double(x0 + 5), Double(x0) + fadeIn + Double(change.attackTime)))
         let x2 = max(0, x1)
         let x4 = Float(durationMs - tailIntrude + tailOverlap)
-        let x3 = Float(max(Double(x2), Double(x4) - fadeOut))
+        let x3 = Float(max(Double(x2), Double(x4) - fadeOut - Double(change.releaseTime)))
         envelope = [
             .init(x: x0, y: 0),
             .init(x: x1, y: attack * volume / 100),

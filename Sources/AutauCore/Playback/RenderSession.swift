@@ -9,6 +9,7 @@ public final class RenderSession: @unchecked Sendable {
         /// Phrases that play, or that failed.
         public var finishedCount = 0
         public var problems: [RenderProblem] = []
+        public var phonemes: [PhonemePlace] = []
         public var errors: [RenderError] = []
         /// Whether everything asked for so far is in.
         public var isFinished = true
@@ -48,6 +49,7 @@ public final class RenderSession: @unchecked Sendable {
         var timeAxis: TimeAxis
         var items: [Item]
         var problems: [RenderProblem]
+        var phonemes: [PhonemePlace]
     }
 
     public let kernel = RenderKernel()
@@ -134,6 +136,7 @@ public final class RenderSession: @unchecked Sendable {
             status.phraseCount = plan.items.count
             status.finishedCount = plan.items.count { clips[$0.key] != nil || errors[$0.key] != nil }
             status.problems = plan.problems
+            status.phonemes = plan.phonemes
             status.errors = plan.items.compactMap { errors[$0.key] }
         }
         status.isFinished = isFinished
@@ -208,8 +211,8 @@ public final class RenderSession: @unchecked Sendable {
         let request = latest
         condition.unlock()
 
-        let (phrases, problems) = request.renderer?.phrases(of: request.score) ?? ([], [])
-        let items = phrases.map { phrase in
+        let made = request.renderer?.plan(of: request.score) ?? Phrase.Plan(phrases: [], problems: [], phonemes: [])
+        let items = made.phrases.map { phrase in
             Item(phrase: phrase, key: Key(sound: phrase.sound, sampleRate: request.sampleRate, rendererNumber: request.rendererNumber),
                  start: Int(phrase.startMs * Double(request.sampleRate) / 1000))
         }
@@ -217,7 +220,7 @@ public final class RenderSession: @unchecked Sendable {
 
         condition.lock()
         defer { condition.unlock() }
-        plan = Plan(request: request, timeAxis: timeAxis, items: items, problems: problems)
+        plan = Plan(request: request, timeAxis: timeAxis, items: items, problems: made.problems, phonemes: made.phonemes)
         // A failure may have been fixed since.
         errors = [:]
         useCount += 1

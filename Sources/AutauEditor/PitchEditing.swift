@@ -159,7 +159,7 @@ struct PitchPointDrag: EditorDrag {
 
 /// Draws the pitch where the pen goes, or takes back what was drawn.
 struct PitchStroke: EditorDrag {
-    private static let interval = PitchDeviation.interval
+    private static let interval = DrawnCurve.interval
 
     private let content: EditorContent
     private let layout: PianoRollLayout
@@ -178,7 +178,7 @@ struct PitchStroke: EditorDrag {
         resets = settings.pitchPen == .reset
         last = start
         var score = content.score
-        score.pitchDeviation = PitchDeviation()
+        score.pitchDeviation = DrawnCurve()
         if !settings.overwritesPitch {
             // What is drawn is the middle of the vibrato.
             for i in score.notes.indices { score.notes[i].vibrato = Vibrato() }

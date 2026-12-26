@@ -45,6 +45,18 @@ extension Score {
         notes[index].duration = max(NoteLayout.minimumDuration, duration)
     }
 
+    /// Changes what was set by hand about a sound of a note, and drops it when nothing is left.
+    public mutating func changePhoneme(_ index: Int, ofNoteAt note: Int, _ body: (inout PhonemeChange) -> Void) {
+        guard notes.indices.contains(note) else { return }
+        var change = notes[note].phonemeChanges.first { $0.index == index } ?? PhonemeChange(index: index)
+        body(&change)
+        change = change.limited
+        change.index = index
+        notes[note].phonemeChanges.removeAll { $0.index == index }
+        if !change.isEmpty { notes[note].phonemeChanges.append(change) }
+        notes[note].phonemeChanges.sort { $0.index < $1.index }
+    }
+
     /// The song has this tempo from `position` on, up to the next change.
     public mutating func setTempo(_ bpm: Double, at position: Int) {
         guard bpm.isFinite else { return }
@@ -65,7 +77,7 @@ extension Score {
     public mutating func setLyrics(_ text: String, from index: Int = 0) -> Int {
         let syllables = Self.syllables(of: text)
         for (note, syllable) in zip(notes.indices.dropFirst(index), syllables) {
-            notes[note].lyric = syllable
+            notes[note].setLyric(syllable)
         }
         return max(0, min(notes.count - index, syllables.count))
     }

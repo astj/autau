@@ -86,7 +86,7 @@ public struct Phrase: Hashable, Sendable {
 
     /// Splits a score into phrases. Notes that cannot be sung are left out and reported in `problems`.
     static func build(score: Score, voicebank: Voicebank, phonemizer: any Phonemizer,
-                      engine: Renderer.Engine = .worldlineR) -> (phrases: [Phrase], problems: [RenderProblem]) {
+                      engine: Renderer.Engine = .worldlineR) -> Plan {
         let score = score.limited
         let timeAxis = TimeAxis(tempos: score.tempos)
         let layout = NoteLayout.build(score.notes, timeAxis: timeAxis)
@@ -109,7 +109,15 @@ public struct Phrase: Hashable, Sendable {
             }
             start = end
         }
-        return (phrases, problems.sorted { $0.noteIndex < $1.noteIndex })
+        return Plan(phrases: phrases, problems: problems.sorted { $0.noteIndex < $1.noteIndex }, phonemes: phonemes.map(PhonemePlace.init))
+    }
+
+    /// What a score comes to with a voicebank.
+    struct Plan {
+        var phrases: [Phrase]
+        var problems: [RenderProblem]
+        /// Those that are sung, in order of time.
+        var phonemes: [PhonemePlace]
     }
 
     /// Beyond the highest MIDI note.
@@ -183,6 +191,45 @@ private extension Phrase.Segment {
         length = Double(envelope[4].x - envelope[0].x)
         fadeIn = Double(envelope[1].x - envelope[0].x)
         fadeOut = Double(envelope[4].x - envelope[3].x)
+    }
+}
+
+/// Where a sound of a note went, for showing it and changing it by hand.
+public struct PhonemePlace: Hashable, Sendable {
+    /// Milliseconds from `positionMs`, and percent.
+    public struct EnvelopePoint: Hashable, Sendable {
+        public var x: Float
+        public var y: Float
+    }
+
+    /// Index into the score's notes.
+    public var noteIndex: Int
+    /// Which of the note's sounds it is, as in `PhonemeChange`.
+    public var index: Int
+    public var alias: String
+    /// In ticks, with the change to it.
+    public var position: Int
+    public var duration: Int
+    /// Milliseconds from the start of the song.
+    public var positionMs: Double
+    public var endMs: Double
+    /// Milliseconds, with the changes to them.
+    public var preutter: Double
+    public var overlap: Double
+    /// Start, end of the fade-in, start of the sound proper, start of the fade-out, end.
+    public var envelope: [EnvelopePoint]
+
+    init(_ phoneme: Phoneme) {
+        noteIndex = phoneme.noteIndex
+        index = phoneme.change.index
+        alias = phoneme.alias
+        position = phoneme.position
+        duration = phoneme.duration
+        positionMs = phoneme.positionMs
+        endMs = phoneme.endMs
+        preutter = phoneme.preutter
+        overlap = phoneme.overlap
+        envelope = phoneme.envelope.map { EnvelopePoint(x: $0.x, y: $0.y) }
     }
 }
 

@@ -12,10 +12,12 @@ public struct Score: Codable, Hashable, Sendable {
     public var voiceColor = ""
     /// The voicebank a UST names. Informational; the caller picks the voicebank.
     public var voiceDirectory: String?
-    public var pitchDeviation: PitchDeviation
+    public var pitchDeviation: DrawnCurve
+    /// What was drawn, each as the difference from the usual value.
+    public private(set) var curves: [CurveExpression: DrawnCurve] = [:]
 
     public init(name: String = "", tempos: [TempoChange] = [.init(position: 0, bpm: 120)], notes: [Note] = [],
-                defaultExpressions: [NoteExpression: Float] = [:], voiceDirectory: String? = nil, pitchDeviation: PitchDeviation = .init()) {
+                defaultExpressions: [NoteExpression: Float] = [:], voiceDirectory: String? = nil, pitchDeviation: DrawnCurve = .init()) {
         self.name = name
         self.tempos = tempos
         self.notes = notes
@@ -33,7 +35,20 @@ public struct Score: Codable, Hashable, Sendable {
         voiceDirectory = try container.decodeIfPresent(String.self, forKey: .voiceDirectory)
         // Songs saved before there were these have none.
         voiceColor = try container.decodeIfPresent(String.self, forKey: .voiceColor) ?? ""
-        pitchDeviation = try container.decodeIfPresent(PitchDeviation.self, forKey: .pitchDeviation) ?? PitchDeviation()
+        pitchDeviation = try container.decodeIfPresent(DrawnCurve.self, forKey: .pitchDeviation) ?? DrawnCurve()
+        for (expression, curve) in try container.decodeIfPresent([CurveExpression: DrawnCurve].self, forKey: .curves) ?? [:] {
+            self[expression] = curve
+        }
+    }
+
+    /// The difference from the usual value; nothing drawn is an empty curve.
+    public subscript(expression: CurveExpression) -> DrawnCurve {
+        get { curves[expression] ?? DrawnCurve() }
+        set {
+            let range = expression.range.lowerBound - expression.usual...expression.range.upperBound - expression.usual
+            let curve = newValue.limited(to: range)
+            curves[expression] = curve.isEmpty ? nil : curve
+        }
     }
 
     func value(_ expression: NoteExpression, of note: Note) -> Float {
@@ -58,8 +73,9 @@ public struct Score: Codable, Hashable, Sendable {
             }
             let vibrato = note.vibrato
             score.notes[i].vibrato = Vibrato(length: vibrato.length, period: vibrato.period, depth: vibrato.depth, fadeIn: vibrato.fadeIn,
-                                             fadeOut: vibrato.fadeOut, shift: vibrato.shift, drift: vibrato.drift)
+                                             fadeOut: vibrato.fadeOut, shift: vibrato.shift, drift: vibrato.drift, volumeLink: vibrato.volumeLink)
             score.notes[i].expressions = limited(note.expressions)
+            score.notes[i].phonemeChanges = note.phonemeChanges.map(\.limited)
         }
         // Sorting is stable.
         score.notes.sort { $0.position < $1.position }
@@ -135,10 +151,13 @@ public struct Note: Codable, Hashable, Sendable {
     public var expressions: [NoteExpression: Float]
     /// nil for that of the song.
     public var voiceColor: String?
+    /// Changes to the sounds that are made of the lyric, at most one for each.
+    public var phonemeChanges: [PhonemeChange]
 
     public init(position: Int, duration: Int, tone: Int, lyric: String, tuning: Int = 0,
                 pitchPoints: [PitchPoint] = PitchPoint.defaults, snapsFirstPitchPoint: Bool = true,
-                vibrato: Vibrato = .init(), expressions: [NoteExpression: Float] = [:], voiceColor: String? = nil) {
+                vibrato: Vibrato = .init(), expressions: [NoteExpression: Float] = [:], voiceColor: String? = nil,
+                phonemeChanges: [PhonemeChange] = []) {
         self.position = position
         self.duration = duration
         self.tone = tone
@@ -149,10 +168,70 @@ public struct Note: Codable, Hashable, Sendable {
         self.vibrato = vibrato
         self.expressions = expressions
         self.voiceColor = voiceColor
+        self.phonemeChanges = phonemeChanges
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        position = try container.decode(Int.self, forKey: .position)
+        duration = try container.decode(Int.self, forKey: .duration)
+        tone = try container.decode(Int.self, forKey: .tone)
+        lyric = try container.decode(String.self, forKey: .lyric)
+        tuning = try container.decode(Int.self, forKey: .tuning)
+        pitchPoints = try container.decode([PitchPoint].self, forKey: .pitchPoints)
+        snapsFirstPitchPoint = try container.decode(Bool.self, forKey: .snapsFirstPitchPoint)
+        vibrato = try container.decode(Vibrato.self, forKey: .vibrato)
+        expressions = try container.decode([NoteExpression: Float].self, forKey: .expressions)
+        // Songs saved before there were these have none.
+        voiceColor = try container.decodeIfPresent(String.self, forKey: .voiceColor)
+        phonemeChanges = try container.decodeIfPresent([PhonemeChange].self, forKey: .phonemeChanges) ?? []
+    }
+
+    /// Aliases that were chosen for another lyric go with it.
+    public mutating func setLyric(_ lyric: String) {
+        guard lyric != self.lyric else { return }
+        self.lyric = lyric
+        for i in phonemeChanges.indices { phonemeChanges[i].alias = nil }
+        phonemeChanges.removeAll(where: \.isEmpty)
     }
 
     public var end: Int { position + duration }
     var adjustedTone: Float { Float(tone) + Float(tuning) / 100 }
+}
+
+/// What was changed by hand about one of the sounds of a note: where it is and how it goes over from the one before.
+public struct PhonemeChange: Codable, Hashable, Sendable {
+    /// Which sound; see `PhonemizedAlias`.
+    public var index: Int
+    /// To sing in place of the one that was found.
+    public var alias: String?
+    /// Ticks to move it by.
+    public var offset: Int
+    /// Milliseconds to add to what follows from oto.ini and the time there is.
+    public var preutter: Float
+    public var overlap: Float
+    /// Milliseconds by which fading in takes longer, and fading out starts earlier.
+    public var attackTime: Float
+    public var releaseTime: Float
+
+    public init(index: Int, alias: String? = nil, offset: Int = 0, preutter: Float = 0, overlap: Float = 0, attackTime: Float = 0,
+                releaseTime: Float = 0) {
+        self.index = index
+        self.alias = alias
+        self.offset = offset
+        self.preutter = preutter
+        self.overlap = overlap
+        self.attackTime = attackTime
+        self.releaseTime = releaseTime
+    }
+
+    public var isEmpty: Bool { self == PhonemeChange(index: index) }
+
+    var limited: PhonemeChange {
+        func limited(_ value: Float) -> Float { value.clamped(to: -10_000...10_000) }
+        return PhonemeChange(index: index, alias: alias, offset: offset.clamped(to: -1_000_000...1_000_000), preutter: limited(preutter),
+                             overlap: limited(overlap), attackTime: limited(attackTime), releaseTime: limited(releaseTime))
+    }
 }
 
 public struct PitchPoint: Codable, Hashable, Sendable {
@@ -190,12 +269,26 @@ public struct Vibrato: Codable, Hashable, Sendable {
     public private(set) var shift: Float = 0
     /// Percentage of the depth, moving the whole vibrato up or down.
     public private(set) var drift: Float = 0
+    /// How much quieter it gets with the vibrato, in percent; below 0 in the other half of each period.
+    public private(set) var volumeLink: Float = 0
 
     public init() {}
 
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        length = try container.decode(Float.self, forKey: .length)
+        period = try container.decode(Float.self, forKey: .period)
+        depth = try container.decode(Float.self, forKey: .depth)
+        fadeIn = try container.decode(Float.self, forKey: .fadeIn)
+        fadeOut = try container.decode(Float.self, forKey: .fadeOut)
+        shift = try container.decode(Float.self, forKey: .shift)
+        drift = try container.decode(Float.self, forKey: .drift)
+        volumeLink = try container.decodeIfPresent(Float.self, forKey: .volumeLink) ?? 0
+    }
+
     /// Out-of-range values are clamped; `fadeIn` gives way when both fades do not fit, as in OpenUtau.
     public init(length: Float, period: Float = 175, depth: Float = 25, fadeIn: Float = 10, fadeOut: Float = 10,
-                shift: Float = 0, drift: Float = 0) {
+                shift: Float = 0, drift: Float = 0, volumeLink: Float = 0) {
         self.length = length.clamped(to: 0...100)
         self.period = period.clamped(to: 5...500)
         self.depth = depth.clamped(to: 5...200)
@@ -203,6 +296,7 @@ public struct Vibrato: Codable, Hashable, Sendable {
         self.fadeIn = min(fadeIn.clamped(to: 0...100), 100 - self.fadeOut)
         self.shift = shift.clamped(to: 0...100)
         self.drift = drift.clamped(to: -100...100)
+        self.volumeLink = volumeLink.clamped(to: -100...100)
     }
 }
 

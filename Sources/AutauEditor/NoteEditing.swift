@@ -144,7 +144,7 @@ extension EditorContent {
         if !isAlias, !text.contains(where: \.isASCII), Score.syllables(of: text).count > 0 {
             return index + score.setLyrics(text, from: index) - 1
         }
-        score.notes[index].lyric = text
+        score.notes[index].setLyric(text)
         return index
     }
 }

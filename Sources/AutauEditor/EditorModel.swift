@@ -402,7 +402,6 @@ private extension SongFile.Omission {
         switch self {
         case .otherCurves: "その他の表情カーブ"
         case .voiceColor: "voice color（CLR）"
-        case .phonemeTiming: "音素タイミング"
         }
     }
 }

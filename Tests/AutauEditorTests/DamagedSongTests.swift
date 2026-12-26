@@ -11,7 +11,7 @@ struct DamagedSongTests {
             Note(position: 0, duration: 480, tone: 60, lyric: "あ", vibrato: .usual),
             Note(position: 480, duration: 480, tone: 62, lyric: "か", expressions: [.gender: 20, .toneShift: 3, .alternate: 2], voiceColor: "強"),
             Note(position: 1440, duration: 240, tone: 64, lyric: "+"),
-        ], defaultExpressions: [.volume: 90], pitchDeviation: PitchDeviation([.init(tick: 100, cents: 30), .init(tick: 200, cents: 0)]))
+        ], defaultExpressions: [.volume: 90], pitchDeviation: DrawnCurve([.init(tick: 100, value: 30), .init(tick: 200, value: 0)]))
         return document
     }()
 

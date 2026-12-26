@@ -44,7 +44,7 @@ public struct PitchLine: Hashable, Sendable {
     }
 
     private static func line(of notes: [NoteLayout], indices: [Int], previousEnd: Int?, end: Int, maximumCount: Int,
-                             timeAxis: TimeAxis, deviation: PitchDeviation) -> PitchLine? {
+                             timeAxis: TimeAxis, deviation: DrawnCurve) -> PitchLine? {
         let first = notes[indices[0]]
         let firstMs = timeAxis.milliseconds(atTick: first.position)
         let lead = Double(first.pitchPoints.first?.x ?? 0).clamped(to: -maximumLeadMs...0)

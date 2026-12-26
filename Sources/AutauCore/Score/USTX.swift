@@ -29,23 +29,30 @@ enum USTX {
 
         var omissions: Set<SongFile.Omission> = []
         var notes: [Int: [Note]] = [:]
-        var drawn: [Int: [PitchDeviation.Point]] = [:]
+        var drawn: [Int: [DrawnCurve.Point]] = [:]
+        var curves: [Int: [CurveExpression: [DrawnCurve.Point]]] = [:]
         for part in project["voice_parts"]?.items ?? [] {
             let start = part["position"]?.integer ?? 0
             let number = part["track_no"]?.integer ?? 0
             for item in part["notes"]?.items ?? [] {
                 notes[number, default: []].append(note(from: item, start: start, isOld: isBefore(5), colors: colors(of: number), omissions: &omissions))
             }
-            for curve in part["curves"]?.items ?? [] where curve["ys"]?.items.contains(where: { $0.number ?? 0 != 0 }) == true {
-                guard curve["abbr"]?.text == "pitd" else {
+            for curve in part["curves"]?.items ?? [] {
+                let name = curve["abbr"]?.text ?? "", expression = Self.curves[name], usual = expression?.usual ?? 0
+                guard curve["ys"]?.items.contains(where: { $0.number ?? 0 != Double(usual) }) == true else { continue }
+                guard name == "pitd" || expression != nil else {
                     omissions.insert(.otherCurves)
                     continue
                 }
                 let points = zip(curve["xs"]?.items ?? [], curve["ys"]?.items ?? []).map { x, y in
-                    PitchDeviation.Point(tick: start + (x.integer ?? 0), cents: y.integer ?? 0)
+                    DrawnCurve.Point(tick: start + (x.integer ?? 0), value: (y.integer ?? 0).clamped(to: -10_000...10_000) - usual)
                 }
                 // Ends each part's curve before that of the next one.
-                drawn[number, default: []] += PitchDeviation(points).points
+                if let expression {
+                    curves[number, default: [:]][expression, default: []] += DrawnCurve(points).points
+                } else {
+                    drawn[number, default: []] += DrawnCurve(points).points
+                }
             }
         }
 
@@ -54,7 +61,8 @@ enum USTX {
         let parts = notes.sorted { $0.key < $1.key }.map { number, trackNotes in
             let track = track(number)
             var score = Score(name: notes.count == 1 ? name : track["track_name"]?.text ?? "", tempos: tempos,
-                              notes: trackNotes.sorted { $0.position < $1.position }, pitchDeviation: PitchDeviation(drawn[number] ?? []))
+                              notes: trackNotes.sorted { $0.position < $1.position }, pitchDeviation: DrawnCurve(drawn[number] ?? []))
+            for (expression, points) in curves[number] ?? [:] { score[expression] = DrawnCurve(points) }
             let ofTrack = (track["track_expressions"]?.items ?? []).compactMap { item in item["abbr"]?.text.map { ($0, item) } }
             for (abbreviation, descriptor) in (project["expressions"]?.entries ?? [:]).map({ ($0.key, $0.value) }) + ofTrack {
                 guard let value = descriptor["custom_default_value"]?.number ?? descriptor["default_value"]?.number else { continue }
@@ -74,6 +82,10 @@ enum USTX {
     private static let expressions: [String: NoteExpression] = [
         "vel": .velocity, "vol": .volume, "atk": .attack, "acc": .attack, "dec": .decay, "mod": .modulation,
         "gen": .gender, "bre": .breath, "lpf": .lowpass, "norm": .normalize, "shft": .toneShift, "alt": .alternate,
+    ]
+
+    private static let curves: [String: CurveExpression] = [
+        "dyn": .dynamics, "genc": .gender, "tenc": .tension, "brec": .breathiness, "voic": .voicing,
     ]
 
     private static func color(_ index: Int, of colors: [String], omissions: inout Set<SongFile.Omission>) -> String? {
@@ -108,7 +120,8 @@ enum USTX {
         if let vibrato = item["vibrato"] {
             func value(_ key: String, _ usual: Float) -> Float { vibrato[key]?.number.map { Float($0) } ?? usual }
             note.vibrato = Vibrato(length: value("length", 0), period: value("period", 175), depth: value("depth", 25), fadeIn: value("in", 10),
-                                   fadeOut: value("out", 10), shift: value("shift", 0), drift: value("drift", 0))
+                                   fadeOut: value("out", 10), shift: value("shift", 0), drift: value("drift", 0),
+                                   volumeLink: value("vol_link", 0))
         }
 
         // These are for each phoneme of the note. The first one stands for all.
@@ -121,8 +134,13 @@ enum USTX {
                 note.voiceColor = note.voiceColor ?? color(Int(clamping: Float(value)), of: colors, omissions: &omissions)
             }
         }
-        if item["phoneme_overrides"]?.items.isEmpty == false {
-            omissions.insert(.phonemeTiming)
+        for change in item["phoneme_overrides"]?.items ?? [] {
+            func value(_ key: String) -> Float { change[key]?.number.map { Float($0) } ?? 0 }
+            let index = change["index"]?.integer ?? 0, alias = change["phoneme"]?.text?.trimmed ?? ""
+            let read = PhonemeChange(index: index, alias: alias.isEmpty ? nil : alias, offset: change["offset"]?.integer ?? 0,
+                                     preutter: value("preutter_delta"), overlap: value("overlap_delta"),
+                                     attackTime: value("attack_time_delta"), releaseTime: value("release_time_delta")).limited
+            if !read.isEmpty, !note.phonemeChanges.contains(where: { $0.index == index }) { note.phonemeChanges.append(read) }
         }
         return note
     }

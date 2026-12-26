@@ -8,7 +8,7 @@ enum PitchCurve {
 
     /// In cents, from the tick `start` on. `indices` are the notes of a phrase and those right next to it.
     static func sample(_ notes: [NoteLayout], indices: [Int], start: Int, count: Int, timeAxis: TimeAxis,
-                       deviation: PitchDeviation) -> [Float] {
+                       deviation: DrawnCurve) -> [Float] {
         var pitches = [Float](repeating: 0, count: count)
         var index = 0
         for i in indices {

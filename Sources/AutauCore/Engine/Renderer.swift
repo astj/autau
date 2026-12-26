@@ -81,6 +81,11 @@ public final class Renderer: Sendable {
     }
 
     public func phrases(of score: Score) -> (phrases: [Phrase], problems: [RenderProblem]) {
+        let plan = plan(of: score)
+        return (plan.phrases, plan.problems)
+    }
+
+    func plan(of score: Score) -> Phrase.Plan {
         Phrase.build(score: score, voicebank: voicebank, phonemizer: phonemizer, engine: engine)
     }
 

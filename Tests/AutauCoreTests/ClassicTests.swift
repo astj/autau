@@ -85,7 +85,7 @@ struct ClassicTests {
             return try phrase.segments.map { try #require($0.classic).resampleKey(for: $0) }
         }
         let plain = try keys(), audio = try renderer.render(score).audio
-        score.pitchDeviation = PitchDeviation([.init(tick: 100, cents: 0), .init(tick: 200, cents: 80), .init(tick: 300, cents: 0)])
+        score.pitchDeviation = DrawnCurve([.init(tick: 100, value: 0), .init(tick: 200, value: 80), .init(tick: 300, value: 0)])
         let drawn = try keys()
         // Only the note that it was drawn on is made again.
         #expect(drawn.count == 2 && drawn[0] != plain[0] && drawn[1] == plain[1])

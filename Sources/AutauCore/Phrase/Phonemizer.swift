@@ -55,15 +55,16 @@ public struct PhonemizedAlias: Hashable, Sendable {
     public var alias: String
     /// Ticks from the start of the note; negative for a consonant before it.
     public var position: Int
-    /// Whether this is the note's own sound, which the note's velocity applies to, and not a consonant put around it.
-    public var isMain: Bool
+    /// Which of the note's sounds this is, however many there are. 0 is its own, which the note's velocity applies to; others
+    /// are consonants put around it, 1 for one behind and 2 for one in front with `JapanesePhonemizer`.
+    public var index: Int
     /// Values that go before the note's.
     public var expressions: [NoteExpression: Float]
 
-    public init(alias: String, position: Int = 0, isMain: Bool = true, expressions: [NoteExpression: Float] = [:]) {
+    public init(alias: String, position: Int = 0, index: Int = 0, expressions: [NoteExpression: Float] = [:]) {
         self.alias = alias
         self.position = position
-        self.isMain = isMain
+        self.index = index
         self.expressions = expressions
     }
 }

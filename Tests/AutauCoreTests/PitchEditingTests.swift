@@ -3,29 +3,29 @@ import Testing
 @testable import AutauCore
 
 struct PitchDeviationTests {
-    private typealias Point = PitchDeviation.Point
+    private typealias Point = DrawnCurve.Point
 
     @Test func samples() {
-        let curve = PitchDeviation([Point(tick: 100, cents: 0), Point(tick: 110, cents: 100), Point(tick: 130, cents: -50), Point(tick: 140, cents: 0)])
+        let curve = DrawnCurve([Point(tick: 100, value: 0), Point(tick: 110, value: 100), Point(tick: 130, value: -50), Point(tick: 140, value: 0)])
         #expect([90, 100, 105, 110, 120, 130, 140, 150].map(curve.value) == [0, 0, 50, 100, 25, -50, 0, 0])
         #expect(curve.values(from: 98, count: 12) == (0..<12).map { curve.value(at: 98 + $0 * 5) })
-        #expect(PitchDeviation().values(from: 0, count: 3) == [0, 0, 0])
+        #expect(DrawnCurve().values(from: 0, count: 3) == [0, 0, 0])
     }
 
     @Test func takesWhatFilesSay() {
-        #expect(PitchDeviation([Point(tick: 5, cents: 0), Point(tick: 10, cents: 0)]).isEmpty)
-        let curve = PitchDeviation([Point(tick: 20, cents: 9999), Point(tick: 10, cents: 30), Point(tick: 20, cents: 40)])
+        #expect(DrawnCurve([Point(tick: 5, value: 0), Point(tick: 10, value: 0)]).isEmpty)
+        let curve = DrawnCurve([Point(tick: 20, value: 9999), Point(tick: 10, value: 30), Point(tick: 20, value: 40)])
         // Nothing just outside.
         #expect([9, 10, 15, 20, 21].map(curve.value) == [0, 30, 35, 40, 0])
-        let far = PitchDeviation([Point(tick: .max, cents: .max), Point(tick: .max - 1, cents: 7), Point(tick: .min, cents: .min)])
-        #expect(far.points.map(\.cents) == [0, -1200, 7, 0])
+        let far = DrawnCurve([Point(tick: .max, value: .max), Point(tick: .max - 1, value: 7), Point(tick: .min, value: .min)])
+        #expect(far.points.map(\.value) == [0, -1200, 7, 0])
         _ = far.values(from: 0, count: 10)
     }
 
     @Test func drawing() {
-        var curve = PitchDeviation()
+        var curve = DrawnCurve()
         curve.replace(from: 100, with: [10, 20, 30, 40, 50])
-        #expect(curve.points == [Point(tick: 95, cents: 0), Point(tick: 120, cents: 50), Point(tick: 125, cents: 0)])
+        #expect(curve.points == [Point(tick: 95, value: 0), Point(tick: 120, value: 50), Point(tick: 125, value: 0)])
         let old = curve
         curve.replace(from: 110, with: [-100])
         #expect([100, 105, 110, 115, 120].map(curve.value) == [10, 20, -100, 40, 50])
@@ -57,7 +57,7 @@ struct PitchDeviationTests {
             try #require(Phrase.build(score: score, voicebank: TestData.voicebank, phonemizer: LyricPhonemizer()).phrases.first).f0
         }
         var usual = score
-        usual.pitchDeviation = PitchDeviation()
+        usual.pitchDeviation = DrawnCurve()
         let ratios = zip(try f0(score), try f0(usual)).map { log2($0 / $1) * 1200 }
         #expect(abs(ratios.max()! - 150) < 0.01 && ratios.min()! > -0.01)
     }

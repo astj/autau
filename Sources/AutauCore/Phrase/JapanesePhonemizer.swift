@@ -115,7 +115,7 @@ public struct JapanesePhonemizer: Phonemizer {
         if let previous = context.previous {
             length = min(length, Double(context.followsPrevious ? previous.duration / 2 : note.position - previous.end))
         }
-        return PhonemizedAlias(alias: found.alias, position: -Int(clamping: length.roundedToEven), isMain: false,
+        return PhonemizedAlias(alias: found.alias, position: -Int(clamping: length.roundedToEven), index: 2,
                                expressions: presamp.consonantFlags.lowercased() == "p0" ? [.normalize: 0] : [:])
     }
 
@@ -156,7 +156,7 @@ public struct JapanesePhonemizer: Phonemizer {
             length = Double(ticks(oto.preutter - min(0, oto.overlap), before: note.end, context.timeAxis))
         }
         length = min(Double(note.duration / 2), max(Self.minimumLength, length * next.consonantStretch))
-        return PhonemizedAlias(alias: found.alias, position: note.duration - Int(clamping: length.roundedToEven), isMain: false)
+        return PhonemizedAlias(alias: found.alias, position: note.duration - Int(clamping: length.roundedToEven), index: 1)
     }
 
     // MARK: Lyrics
