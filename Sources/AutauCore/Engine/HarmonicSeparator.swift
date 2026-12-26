@@ -32,9 +32,8 @@ public final class HarmonicSeparator: Sendable {
 
     private let network: any SeparationNetwork
     private let store: SeparationStore?
-    private let lock = NSLock()
     private let longestPiece: Int
-    private let availableMemory: @Sendable () -> Int?
+    private let memory: NetworkMemory
 
     /// - Parameters:
     ///   - store: for the results.
@@ -53,7 +52,7 @@ public final class HarmonicSeparator: Sendable {
         self.network = network
         self.store = store
         self.longestPiece = longestPiece
-        self.availableMemory = availableMemory
+        memory = NetworkMemory(weights: 110 << 20, available: availableMemory)
     }
 
     /// What the network takes, with its weights and something to spare for the rest of the program.
@@ -85,32 +84,41 @@ public final class HarmonicSeparator: Sendable {
     }
 
     private func findHarmonic(of samples: [Float], longestPiece: Int) throws -> [Float] {
-        guard samples.count > longestPiece else { return try lock.withLock { try separate(samples) } }
+        guard samples.count > longestPiece else { return try separate(samples) }
         let step = (longestPiece - 2 * Self.context) / Self.hopSize * Self.hopSize
         var result: [Float] = []
         result.reserveCapacity(samples.count)
         while result.count < samples.count {
             let from = max(0, result.count - Self.context)
             let to = min(samples.count, result.count + step + Self.context)
-            let piece = try lock.withLock { try separate(Array(samples[from..<to])) }
+            let piece = try separate(Array(samples[from..<to]))
             let end = to == samples.count ? to : result.count + step
             result += piece[result.count - from..<end - from]
         }
         return result
     }
 
-    /// With the lock held, also for what is besides the network: that is some 40 MB for each thread.
     private func separate(_ samples: [Float]) throws -> [Float] {
+        let padding = Self.padding(for: samples.count)
+        let frames = 1 + (samples.count + padding) / Self.hopSize
+        // Also for what is besides the network: that is some 40 MB for each thread.
+        return try memory.run(taking: Self.memory(forFrames: frames), orThrow: Failure.notEnoughMemory) {
+            try separate(samples, padding: padding, frames: frames)
+        }
+    }
+
+    /// Silence around the samples fills up the last of the network's steps.
+    private static func padding(for count: Int) -> Int {
+        let segment = frameStep * hopSize
+        let content = count + hopSize
+        return segment * ((content - 1) / segment + 1) - content
+    }
+
+    private func separate(_ samples: [Float], padding: Int, frames: Int) throws -> [Float] {
         let (size, hop, bins, window) = (Self.fftSize, Self.hopSize, Self.bins, Self.window)
         let half = size / 2
-        // Silence around the samples fills up the last of the network's steps.
-        let segment = Self.frameStep * hop
-        let content = samples.count + hop
-        let padding = segment * ((content - 1) / segment + 1) - content
         let left = padding / 2 / hop * hop
-        let frames = 1 + (samples.count + padding) / hop
         let start = half + left
-        guard availableMemory().map({ $0 >= Self.memory(forFrames: frames) }) ?? true else { throw Failure.notEnoughMemory }
         var padded = [Double](repeating: 0, count: samples.count + padding + size)
         for i in samples.indices { padded[start + i] = Double(samples[i]) }
 

@@ -107,8 +107,7 @@ public final class Hifisampler: Resampler {
             return noiseGain == 1 ? item.samples : item.samples.map { Float(Double($0) * noiseGain) }
         }
         guard let separator else { throw Failure.noSeparator }
-        // Either of the networks takes a lot of memory.
-        let harmonic = try vocoder.whileIdle { try item.harmonic(by: separator) }
+        let harmonic = try item.harmonic(by: separator)
         var voiced = harmonic.map { Float(Double($0) * voicing) }
         if item.tension != 0 {
             let pitch = timing.sourceTones(NotePitch.bent(item), tone: Double(item.tone), interval: item.bendInterval / 1000, times: times)

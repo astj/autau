@@ -12,8 +12,7 @@ final class Vocoder: Sendable {
 
     private let network: any VocoderNetwork
     private let longestPiece: Int
-    private let lock = NSLock()
-    private let availableMemory: @Sendable () -> Int?
+    private let memory: NetworkMemory
 
     /// - Parameters:
     ///   - longestPiece: how many frames to give the network at a time; longer notes are split.
@@ -22,14 +21,11 @@ final class Vocoder: Sendable {
         precondition(longestPiece > 2 * Self.context)
         self.network = network
         self.longestPiece = longestPiece
-        self.availableMemory = availableMemory
+        memory = NetworkMemory(weights: 107 << 20, available: availableMemory)
     }
 
     /// What the network takes, with its weights and something to spare for the rest of the program.
     static func memory(forFrames frames: Int) -> Int { (140 << 20) + frames * (250 << 10) }
-
-    /// Does something else that takes a lot of memory, and keeps the network from running meanwhile.
-    func whileIdle<T>(_ body: () throws -> T) rethrows -> T { try lock.withLock(body) }
 
     /// `Hifisampler.hopSize` samples for each frame.
     func waveform(mel: [Float], f0: [Float]) throws -> [Float] {
@@ -83,9 +79,8 @@ final class Vocoder: Sendable {
     }
 
     private func run(mel: [Float], f0: [Float]) throws -> [Float] {
-        let audio = try lock.withLock {
-            guard availableMemory().map({ $0 >= Self.memory(forFrames: f0.count) }) ?? true else { throw ResamplerOutOfMemory() }
-            return try network.waveform(mel: mel, f0: f0)
+        let audio = try memory.run(taking: Self.memory(forFrames: f0.count), orThrow: ResamplerOutOfMemory()) {
+            try network.waveform(mel: mel, f0: f0)
         }
         guard audio.count == f0.count * Hifisampler.hopSize, audio.allSatisfy(\.isFinite) else { throw Hifisampler.Failure.badWaveform }
         return audio

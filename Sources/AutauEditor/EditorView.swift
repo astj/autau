@@ -139,7 +139,8 @@ public struct EditorView: View {
             .pickerStyle(.inline)
             if model.status.renderer == .classic {
                 // Pickers in menus show neither their name nor the title of a section around them.
-                if model.instrument.resamplers.count > 1 {
+                // Alone, it is there to give up one that is missing.
+                if model.instrument.resamplers.count > 1 || model.status.missingResampler != nil {
                     Section("Resampler") {
                         ForEach(model.instrument.resamplers, id: \.self) { resampler in
                             Toggle(resampler.rawValue, isOn: Binding(get: { model.status.resampler == resampler }, set: { _ in model.setResampler(resampler) }))

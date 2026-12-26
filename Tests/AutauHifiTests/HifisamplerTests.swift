@@ -109,6 +109,49 @@ struct HifisamplerTests {
         #expect(throws: ResamplerOutOfMemory.self) { try pieces(100 << 20) }
     }
 
+    /// What the weights take is gone from then on, and not needed again.
+    @Test func weightsStay() throws {
+        final class Limited: VocoderNetwork, @unchecked Sendable {
+            let network = SineVocoder()
+            private let lock = NSLock()
+            private var bytes = Vocoder.memory(forFrames: 64)
+            var available: Int { lock.withLock { bytes } }
+            func waveform(mel: [Float], f0: [Float]) throws -> [Float] {
+                if network.received.isEmpty { lock.withLock { bytes -= 107 << 20 } }
+                return try network.waveform(mel: mel, f0: f0)
+            }
+        }
+        let vocoder = Limited()
+        let resampler = Hifisampler(vocoder: vocoder, availableMemory: { vocoder.available })
+        let long = item(length: 2000, bends: .init(repeating: 0, count: 500))
+        for _ in 0..<2 { _ = try resampler.resample(long) }
+        #expect(vocoder.network.received.count > 4)
+    }
+
+    /// The separation and the vocoder of several instances, too.
+    @Test func networksTakeTurns() throws {
+        final class Busy: SeparationNetwork, VocoderNetwork, @unchecked Sendable {
+            private let lock = NSLock()
+            private var isRunning = false
+            private func alone<T>(_ body: () throws -> T) rethrows -> T {
+                lock.withLock {
+                    #expect(!isRunning)
+                    isRunning = true
+                }
+                defer { lock.withLock { isRunning = false } }
+                Thread.sleep(forTimeInterval: 0.002)
+                return try body()
+            }
+            func mask(for spectrum: [Float], frames: Int) throws -> [Float] { try alone { try HalfMask().mask(for: spectrum, frames: frames) } }
+            func waveform(mel: [Float], f0: [Float]) throws -> [Float] { alone { .init(repeating: 0.1, count: f0.count * 512) } }
+        }
+        let network = Busy()
+        DispatchQueue.concurrentPerform(iterations: 12) { i in
+            let resampler = Hifisampler(vocoder: network, separator: HarmonicSeparator(network: network))
+            _ = try? resampler.resample(item(tension: i % 2 * 50))
+        }
+    }
+
     @Test func bands() throws {
         // The band with 1000 Hz, and those that the formants move to.
         let tone = (0..<8820).map { Float(sin(2 * .pi * 1000 * Double($0) / 44100)) }
