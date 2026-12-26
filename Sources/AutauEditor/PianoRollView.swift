@@ -251,7 +251,7 @@ struct PianoRollView: View {
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($isTouching) { _, isTouching, _ in isTouching = true }
                 .onChanged { value in
-                    guard pinchStart == nil, !isHeld else { return }
+                    guard pinchStart == nil else { return }
                     let start = position(value.startLocation)
                     if drag == nil, hypot(value.translation.width, value.translation.height) < NoteDrag.minimumDistance {
                         if hold == nil { beginHold(at: start) }
@@ -262,8 +262,12 @@ struct PianoRollView: View {
                     move(drag, to: position(value.location))
                 }
                 .onEnded { value in
-                    guard pinchStart == nil, !isHeld else { return }
-                    if drag == nil { model.tap(at: position(value.startLocation), layout: layout) } else { end(at: position(value.location)) }
+                    guard pinchStart == nil else { return }
+                    if drag != nil {
+                        end(at: position(value.location))
+                    } else if !isHeld {
+                        model.tap(at: position(value.startLocation), layout: layout)
+                    }
                 })
             .onChange(of: isTouching) { isTouching in
                 guard !isTouching else { return }
