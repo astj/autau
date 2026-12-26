@@ -129,12 +129,14 @@ struct DamagedFileTests {
     /// Many kinds of damage, the same ones each time. AUTAU_DAMAGE sets how many.
     @Test(arguments: 0..<4) func anything(seed: Int) throws {
         var random = Random(state: UInt64(seed + 1))
-        let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 40
+        let count = ProcessInfo.processInfo.environment["AUTAU_DAMAGE"].flatMap(Int.init) ?? 50
+        let engines: [Renderer.Engine] = [.worldlineR, Self.r11, .classic(wavtool: .convergence), .classic(wavtool: .coalesce),
+                                          .classic(resampler: SilentResampler())]
         for i in 0..<count {
             let which = Int.random(in: 0..<4, using: &random)
             _ = try? problems(oto: which == 0 ? damage(Self.oto, &random) : Self.oto, ust: which == 1 ? damage(Self.ust, &random) : Self.ust,
                               wav: which == 2 ? damage(Self.wav, header: 44, &random) : Self.wav,
-                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: [.worldlineR, Self.r11, .classic(wavtool: .convergence), .classic(resampler: SilentResampler())][i % 4])
+                              frq: which == 3 ? damage(Self.frq, header: 40, &random) : nil, engine: engines[i % engines.count])
         }
     }
 

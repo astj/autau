@@ -58,14 +58,14 @@ struct HifisamplerTests {
                       makeF0: { .init(repeating: 220, count: samples.count / $0 + 1) }, makeHarmonic: { try $0.harmonic(of: samples) })
     }
 
-    @Test func song() throws {
+    @Test(arguments: [Renderer.Wavtool.simple, .convergence, .coalesce]) func song(_ wavtool: Renderer.Wavtool) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("autau-hifi-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         try SampleSong.Voicebank.standard.write(to: folder)
         let voicebank = try Voicebank(directory: folder)
         let score = try UST.parse(SampleSongs.all.first { $0.name == "plain" }!.data)
         let vocoder = SineVocoder()
-        let renderer = Renderer(voicebank: voicebank, engine: .classic(resampler: Hifisampler(vocoder: vocoder), wavtool: .convergence))
+        let renderer = Renderer(voicebank: voicebank, engine: .classic(resampler: Hifisampler(vocoder: vocoder), wavtool: wavtool))
         let audio = try renderer.render(score).audio
         #expect(audio.allSatisfy { $0.isFinite })
         #expect(audio.contains { abs($0) > 0.01 })
@@ -76,7 +76,7 @@ struct HifisamplerTests {
         #expect(again == audio)
         #expect(vocoder.received.count == calls)
         let phrase = try #require(renderer.phrases(of: score).phrases.first)
-        let other = Renderer(voicebank: voicebank, engine: .classic(wavtool: .convergence))
+        let other = Renderer(voicebank: voicebank, engine: .classic(wavtool: wavtool))
         #expect(throws: (any Error).self) { try other.render(phrase) }
         // With nothing to separate the voice.
         let tense = Score(notes: [Note(position: 0, duration: 480, tone: 60, lyric: "あ", expressions: [.tension: 50])])

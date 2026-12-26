@@ -18,7 +18,7 @@ def levels(path):
     return [round(math.sqrt(sum(x * x for x in chunk) / len(chunk)), 5) for chunk in chunks]
 
 
-classic = {'classic': {}, 'convergence': {}}
+classic = {'classic': {}, 'convergence': {}, 'coalesce': {}}
 for song in ["plain", "expressive", "vcv", "version2", "kana-vcv", "kana-cvvc"]:
     folder = pathlib.Path(sys.argv[1]) / "ref" / song
     dump = json.loads((folder / "dump.json").read_text(encoding="utf-8"))

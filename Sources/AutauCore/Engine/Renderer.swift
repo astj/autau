@@ -12,6 +12,7 @@ public final class Renderer: Sendable {
     public enum Wavtool: Sendable {
         case simple
         case convergence
+        case coalesce
     }
 
     /// How a phrase is made from the samples.
@@ -86,6 +87,7 @@ public final class Renderer: Sendable {
         case let .classic(resampler, wavtool):
             var output: [Float] = []
             var alignment = PhaseAlignment()
+            var coalesce = Coalesce()
             for segment in phrase.segments {
                 guard let item = segment.classic, item.wavtool == wavtool, item.isForWorldline == (resampler == nil) else {
                     throw Failure.incompatiblePhrase
@@ -94,8 +96,13 @@ public final class Renderer: Sendable {
                 let audio = try resamples.value(for: key, bytes: { key.pitchBytes + $0.count * MemoryLayout<Float>.size }) {
                     try withSource(of: segment) { try resample(item, of: segment, source: $0, with: resampler) }
                 }
-                item.mix(audio, alignment: &alignment, into: &output)
+                if wavtool == .coalesce {
+                    coalesce.mix(audio, item: item, into: &output)
+                } else {
+                    item.mix(audio, alignment: &alignment, into: &output)
+                }
             }
+            if wavtool == .coalesce { Coalesce.softClip(&output) }
             samples = output
         }
         return RenderedPhrase(start: Int(phrase.startMs * Double(Self.sampleRate) / 1000), samples: samples)

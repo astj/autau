@@ -4,16 +4,17 @@ import Foundation
 
 /// Additional inputs for a single Classic resample and for its place in the phrase. Keep them in the phrase's sound key.
 struct ClassicItem: Hashable, Sendable {
-    private struct Point: Hashable, Sendable {
+    struct Point: Hashable, Sendable {
         let x: Float
         let y: Float
     }
 
-    private let points: [Point]
-    private let offset: Int
+    let points: [Point]
+    let offset: Int
+    let skipSamples: Int
     private let head: PhaseWindow?
     private let tail: PhaseWindow?
-    var wavtool: Renderer.Wavtool { head == nil ? .simple : .convergence }
+    let wavtool: Renderer.Wavtool
 
     fileprivate struct Flags: Hashable, Sendable {
         let tension, breathiness, voicing: Int
@@ -79,11 +80,13 @@ struct ClassicItem: Hashable, Sendable {
 
     init(_ segment: Phrase.Segment, phoneme: Phoneme, score: Score, pitches: [Float], phraseStart: Double,
          pitchStart: Int, timeAxis: TimeAxis, wavtool: Renderer.Wavtool, isForWorldline: Bool) {
+        self.wavtool = wavtool
         flags = Flags(score: score, note: phoneme.settings)
         // The envelope truncates the skip, while placement rounds it.
         let skip = segment.skip * 44100 / 1000
         let position = Int((segment.position * 44100 / 1000).roundedToEven)
-        offset = position - Int(skip.roundedToEven)
+        skipSamples = Int(skip.roundedToEven)
+        offset = position - skipSamples
         let shift = -Double(phoneme.envelope[0].x)
         points = phoneme.envelope.map { point in
             Point(x: Float((Double(point.x) + shift) * 44100 / 1000) + Float(Int(skip)), y: point.y / 100)

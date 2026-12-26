@@ -34,7 +34,8 @@ func separator(in folder: URL) throws -> HarmonicSeparator {
 var engine = Renderer.Engine.worldlineR
 do {
     var wavtool: Renderer.Wavtool?
-    for (option, value) in [("--simple", Renderer.Wavtool.simple), ("--convergence", .convergence)] {
+    for (option, value) in [("--simple", Renderer.Wavtool.simple), ("--convergence", .convergence),
+                            ("--coalesce", .coalesce)] {
         guard let index = arguments.firstIndex(of: option) else { continue }
         arguments.remove(at: index)
         wavtool = value
@@ -96,7 +97,7 @@ default:
                    --aliases: take lyrics as aliases of the voicebank, without fitting kana to it
                    The engine is WORLDLINE-R, or one of these:
                    --r11 <folder>: WORLDLINE-R1.1, with what tools/fetch-hnsep.sh put into the folder
-                   --simple, --convergence: Classic with this wavtool
+                   --simple, --convergence, --coalesce: Classic with this wavtool
                    --hifisampler <folder>: Classic with this resampler, with what tools/fetch-hifisampler.sh put into
                    the folder; its wavtool is simple if not given
                autau-cli make-test-data <folder>
