@@ -87,10 +87,12 @@ public final class HarmonicSeparator: Sendable {
     private func findHarmonic(of samples: [Float], longestPiece: Int) throws -> [Float] {
         guard let separation = SeparationCreate(samples, Int32(clamping: samples.count), Int32(clamping: longestPiece)) else { throw Failure.badSamples }
         defer { SeparationFree(separation) }
-        for piece in 0..<SeparationPieceCount(separation) {
-            let frames = Int(SeparationFrameCount(separation, piece))
-            // Also for what is besides the network: that is some 40 MB for each thread.
-            try memory.run(taking: Self.memory(forFrames: frames), orThrow: Failure.notEnoughMemory) {
+        let pieces = (0..<SeparationPieceCount(separation)).map { (index: $0, frames: Int(SeparationFrameCount(separation, $0))) }
+        guard let longest = pieces.map(\.frames).max() else { return [] }
+        // One turn for what is besides the network, too: that is some 40 MB for each thread. And one for all pieces, since
+        // `separation` keeps a part of it from one piece to the next.
+        try memory.run(taking: Self.memory(forFrames: longest), orThrow: Failure.notEnoughMemory) {
+            for (piece, frames) in pieces {
                 guard let values = SeparationSpectrum(separation, piece) else { throw Failure.notEnoughMemory }
                 let spectrum = Array(UnsafeBufferPointer(start: values, count: 2 * Self.bins * frames))
                 let mask = try network.mask(for: spectrum, frames: frames)

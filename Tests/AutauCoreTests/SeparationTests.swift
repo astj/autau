@@ -144,6 +144,17 @@ struct SeparationStoreTests {
         #expect(throws: HarmonicSeparator.Failure.notEnoughMemory) { try separator.harmonic(of: samples.reversed()) }
     }
 
+    /// What is kept from one piece to the next would add up if others got their turn in between.
+    @Test func takesOneTurnForARecording() throws {
+        let network = EvenMask(real: 0.5), turns = Memory(0)
+        let separator = HarmonicSeparator(network: network, longestPiece: 81408) {
+            turns.bytes! += 1
+            return nil
+        }
+        _ = try separator.harmonic(of: .init(repeating: 0.1, count: 200_000))
+        #expect(network.lengths.count > 2 && turns.bytes == 1)
+    }
+
     @Test func dropsTheOldest() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let songs = (0..<3).map { i in Self.voice.map { $0 / Float(i + 2) } }
