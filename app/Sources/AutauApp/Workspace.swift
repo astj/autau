@@ -3,6 +3,8 @@ import AutauEditor
 import AutauTestKit
 import Combine
 import Foundation
+import Separation
+import UIKit
 
 /// The song that is open and where it is kept. Changes are saved as they are made.
 @MainActor
@@ -19,6 +21,11 @@ final class Workspace: ObservableObject {
     @Published private(set) var voicebanks: [SongLibrary.Item] = []
     /// What takes a while, for showing.
     @Published private(set) var activity: String?
+    /// What can be stopped of it.
+    @Published private(set) var preparation: Task<Void, Never>? {
+        // It takes minutes, and stops when the screen goes dark.
+        didSet { UIApplication.shared.isIdleTimerDisabled = preparation != nil }
+    }
     @Published var error: String?
     @Published var export: WaveDocument?
     /// By how many decibels the exported song was turned down.
@@ -26,7 +33,7 @@ final class Workspace: ObservableObject {
     /// The file of the song; nil for a sample, which is not kept.
     @Published private(set) var current: URL?
 
-    private let instrument = Instrument()
+    private let instrument = Instrument(separator: Separation.separator)
     /// For the Audio Unit.
     private let shared = SharedLibrary()
     private var saved: Instrument.Document?
@@ -226,6 +233,34 @@ final class Workspace: ObservableObject {
         }
         refresh()
     }
+
+    /// Separates all recordings of a voicebank for WORLDLINE-R1.1, so that nobody has to wait for them later, and the
+    /// Audio Unit does not need the memory.
+    func prepare(_ url: URL) {
+        guard let separator = Separation.separator, activity == nil else { return }
+        let title = "WORLDLINE-R1.1 の準備をしています…"
+        activity = title
+        preparation = Task {
+            do {
+                let files = try await Task.detached { Set(try Voicebank(directory: url).otos.map(\.file)).sorted { $0.path < $1.path } }.value
+                var failures = 0
+                for (index, file) in files.enumerated() where !Task.isCancelled {
+                    activity = "\(title) \(index + 1) / \(files.count)"
+                    // One that cannot be read is told of when a song uses it.
+                    let isDone = await Task.detached(priority: .utility) { (try? separator.prepare(file)) != nil }.value
+                    failures += isDone ? 0 : 1
+                }
+                if failures > 0 { error = "\(files.count) 個の音のうち \(failures) 個を準備できませんでした。" }
+            } catch {
+                self.error = "準備できません: \(Self.describe(error))"
+            }
+            preparation = nil
+            activity = nil
+            installNext()
+        }
+    }
+
+    func cancelPreparation() { preparation?.cancel() }
 
     // MARK: Export
 

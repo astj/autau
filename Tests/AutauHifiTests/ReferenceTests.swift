@@ -20,9 +20,9 @@ struct ReferenceTests {
     private static let library = networks!.appendingPathComponent(
         FileManager.default.fileExists(atPath: networks!.appendingPathComponent("libonnxruntime.so").path) ? "libonnxruntime.so" : "libonnxruntime.dylib")
     private static let resampler = Hifisampler(
-        vocoder: try! OnnxVocoder(library: library, model: networks!.appendingPathComponent("vocoder.onnx")),
+        vocoder: OnnxVocoder(runtime: .library(library), model: networks!.appendingPathComponent("vocoder.onnx")),
         // OpenUtau separates whole files.
-        separator: HarmonicSeparator(network: try! OnnxNetwork(library: library, model: networks!.appendingPathComponent("model.onnx")),
+        separator: HarmonicSeparator(network: OnnxNetwork(runtime: .library(library), model: networks!.appendingPathComponent("model.onnx")),
                                      longestPiece: .max),
         addsNoise: false)
 

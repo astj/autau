@@ -10,11 +10,22 @@ public final class Instrument: @unchecked Sendable {
         public var voicebankPath: String?
         /// Whether lyrics are aliases of the voicebank as they are, instead of Japanese to be fitted to it.
         public var usesLyricsAsAliases = false
+        /// The name OpenUtau has for what makes the sound; nil for the usual one. Kept even when there is no such
+        /// renderer here, as there may be one where the song is opened next.
+        public var renderer: String?
         public var score = Score()
         /// Where the host has the start of the song, in quarter notes.
         public var startBeat = 0.0
 
         public init() {}
+    }
+
+    /// What can make the sound, by OpenUtau's names and in its order.
+    public enum RendererName: String, CaseIterable, Sendable {
+        case worldlineR = "WORLDLINE-R"
+        case worldlineR11 = "WORLDLINE-R1.1"
+
+        public static let usual = worldlineR
     }
 
     public enum VoicebankState: Sendable {
@@ -27,6 +38,7 @@ public final class Instrument: @unchecked Sendable {
     public let session = RenderSession()
     private let lock = NSLock()
     private let onChange: (@Sendable () -> Void)?
+    private let separator: HarmonicSeparator?
     private var documentStorage = Document()
     private var unreadStorage: UnreadState?
     private var voicebankStorage = VoicebankState.none
@@ -39,9 +51,29 @@ public final class Instrument: @unchecked Sendable {
     /// Counts the times a voicebank was asked for; only the last one matters.
     private var loadNumber = 0
 
-    /// - Parameter onChange: called after changes that did not come from `restore`, on the thread that made them.
-    public init(onChange: (@Sendable () -> Void)? = nil) {
+    /// - Parameters:
+    ///   - separator: what WORLDLINE-R1.1 needs; without one it cannot be chosen.
+    ///   - onChange: called after changes that did not come from `restore`, on the thread that made them.
+    public init(separator: HarmonicSeparator? = nil, onChange: (@Sendable () -> Void)? = nil) {
+        self.separator = separator
         self.onChange = onChange
+    }
+
+    /// Those that work here.
+    public var renderers: [RendererName] { RendererName.allCases.filter { engine(for: $0) != nil } }
+
+    /// The one in use, which is the usual one when what the document asks for does not work here.
+    public var renderer: RendererName { renderer(of: document) }
+
+    private func renderer(of document: Document) -> RendererName {
+        document.renderer.flatMap(RendererName.init).flatMap { engine(for: $0) == nil ? nil : $0 } ?? .usual
+    }
+
+    private func engine(for renderer: RendererName) -> Renderer.Engine? {
+        switch renderer {
+        case .worldlineR: .worldlineR
+        case .worldlineR11: separator.map { .worldlineR11($0) }
+        }
     }
 
     public var document: Document { lock.withLock { documentStorage } }
@@ -64,6 +96,10 @@ public final class Instrument: @unchecked Sendable {
 
     public func setUsesLyricsAsAliases(_ value: Bool) {
         change { $0.usesLyricsAsAliases = value }
+    }
+
+    public func setRenderer(_ renderer: RendererName) {
+        change { $0.renderer = renderer.rawValue }
     }
 
     public func setScore(_ score: Score) {
@@ -149,8 +185,9 @@ public final class Instrument: @unchecked Sendable {
         }
         if reloadsVoicebank || document.voicebankPath != old.voicebankPath {
             loadVoicebank()
-        } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases, case .loaded(let voicebank) = voicebankStorage {
-            setRenderer(voicebank)
+        } else if document.usesLyricsAsAliases != old.usesLyricsAsAliases || renderer(of: document) != renderer(of: old),
+                  case .loaded(let voicebank) = voicebankStorage {
+            startRenderer(voicebank)
         }
         return document != old
     }
@@ -173,7 +210,7 @@ public final class Instrument: @unchecked Sendable {
                 switch result {
                 case .success(let voicebank):
                     voicebankStorage = .loaded(voicebank)
-                    setRenderer(voicebank)
+                    startRenderer(voicebank)
                 case .failure(let error):
                     voicebankStorage = .failed(error.localizedDescription)
                     session.setRenderer(nil)
@@ -183,9 +220,9 @@ public final class Instrument: @unchecked Sendable {
     }
 
     /// With the lock held.
-    private func setRenderer(_ voicebank: Voicebank) {
+    private func startRenderer(_ voicebank: Voicebank) {
         let phonemizer: any Phonemizer = documentStorage.usesLyricsAsAliases ? LyricPhonemizer() : JapanesePhonemizer()
-        session.setRenderer(Renderer(voicebank: voicebank, phonemizer: phonemizer))
+        session.setRenderer(Renderer(voicebank: voicebank, phonemizer: phonemizer, engine: engine(for: renderer(of: documentStorage)) ?? .worldlineR))
     }
 
     // MARK: Saving

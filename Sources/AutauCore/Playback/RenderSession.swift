@@ -56,6 +56,7 @@ public final class RenderSession: @unchecked Sendable {
     private let maxWorkers: Int
     /// Bytes of audio to keep that the score does not use at the moment, for undo and the like.
     private let cacheLimit: Int
+    private let availableMemory: @Sendable () -> Int?
 
     /// Guards everything below, and is signalled when any of it changes.
     private let condition = NSCondition()
@@ -66,15 +67,22 @@ public final class RenderSession: @unchecked Sendable {
     private var clips: [Key: CachedClip] = [:]
     private var errors: [Key: RenderError] = [:]
     private var inProgress: Set<Key> = []
+    /// What rendering those takes.
+    private var memoryInProgress = 0
     private var workers = 0
     private var useCount = 0
     private var renderCountStorage = 0
 
-    /// - Parameter workers: how many phrases to render at a time; by default one core is left alone.
-    public init(renderer: Renderer? = nil, sampleRate: Int = Renderer.sampleRate, workers: Int? = nil, cacheLimit: Int? = nil) {
+    /// - Parameters:
+    ///   - workers: how many phrases to render at a time; by default one core is left alone.
+    ///   - availableMemory: how many bytes the process may still use, nil without a limit; fewer are rendered at a time
+    ///     when there is little.
+    public init(renderer: Renderer? = nil, sampleRate: Int = Renderer.sampleRate, workers: Int? = nil, cacheLimit: Int? = nil,
+                availableMemory: @escaping @Sendable () -> Int? = ProcessMemory.available) {
         latest = Request(score: Score(), startBeat: 0, sampleRate: sampleRate, renderer: renderer)
         maxWorkers = max(1, workers ?? ProcessInfo.processInfo.activeProcessorCount - 1)
         self.cacheLimit = cacheLimit ?? CacheLimit.bytes
+        self.availableMemory = availableMemory
     }
 
     // MARK: Changes. All return at once.
@@ -98,6 +106,9 @@ public final class RenderSession: @unchecked Sendable {
             $0.rendererNumber += 1
         }
     }
+
+    /// Tries again what failed, when the reason may be gone.
+    public func retry() { request { _ in } }
 
     private func request(_ change: (inout Request) -> Void) {
         condition.lock()
@@ -249,22 +260,26 @@ public final class RenderSession: @unchecked Sendable {
     /// Returns whether to go on.
     private func renderNext() -> Bool {
         condition.lock()
-        guard let plan, let renderer = plan.request.renderer, let item = nextItem(of: plan) else {
+        // One is always rendered. Its worker goes on with the rest when others stop here.
+        guard let plan, let renderer = plan.request.renderer, let item = nextItem(of: plan),
+              case let memory = renderer.memory(for: item.phrase), inProgress.isEmpty || hasRoom(for: memory) else {
             workers -= 1
             condition.unlock()
             return false
         }
         inProgress.insert(item.key)
+        memoryInProgress += memory
         condition.unlock()
 
         let result = Result {
-            let samples = try renderer.render(item.phrase).samples
+            let samples = try renderer.render(item.phrase).samples.map { $0 * Renderer.songGain }
             return Clip(WaveFile(samples: samples).resampled(to: item.key.sampleRate).samples)
         }
 
         condition.lock()
         defer { condition.unlock() }
         inProgress.remove(item.key)
+        memoryInProgress -= memory
         renderCountStorage += 1
         switch result {
         case .success(let clip): clips[item.key] = CachedClip(clip: clip, lastUse: useCount)
@@ -273,6 +288,12 @@ public final class RenderSession: @unchecked Sendable {
         }
         publish()
         return true
+    }
+
+    /// Whether another phrase can be rendered besides those in progress, of which nobody knows how far they are. Half is
+    /// left for the rest of the program.
+    private func hasRoom(for memory: Int) -> Bool {
+        availableMemory().map { memoryInProgress + memory <= $0 / 2 } ?? true
     }
 
     /// What plays next comes first, then what is before it.

@@ -21,15 +21,17 @@ if let index = arguments.firstIndex(of: "--aliases") {
     defer { arguments.removeSubrange(index...index + 1) }
     return URL(fileURLWithPath: arguments[index + 1])
 }
-func runtime(in folder: URL) -> URL {
+func runtime(in folder: URL) -> OnnxRuntime {
     #if canImport(Darwin)
-    folder.appendingPathComponent("libonnxruntime.dylib")
+    .library(folder.appendingPathComponent("libonnxruntime.dylib"))
     #else
-    folder.appendingPathComponent("libonnxruntime.so")
+    .library(folder.appendingPathComponent("libonnxruntime.so"))
     #endif
 }
 func separator(in folder: URL) throws -> HarmonicSeparator {
-    HarmonicSeparator(network: try OnnxNetwork(library: runtime(in: folder), model: folder.appendingPathComponent("model.onnx")))
+    let network = OnnxNetwork(runtime: runtime(in: folder), model: folder.appendingPathComponent("model.onnx"))
+    try network.load()
+    return HarmonicSeparator(network: network)
 }
 var engine = Renderer.Engine.worldlineR
 do {
@@ -41,7 +43,8 @@ do {
         wavtool = value
     }
     if let folder = folder(after: "--hifisampler") {
-        let vocoder = try OnnxVocoder(library: runtime(in: folder), model: folder.appendingPathComponent("vocoder.onnx"))
+        let vocoder = OnnxVocoder(runtime: runtime(in: folder), model: folder.appendingPathComponent("vocoder.onnx"))
+        try vocoder.load()
         engine = .classic(resampler: Hifisampler(vocoder: vocoder, separator: try separator(in: folder)), wavtool: wavtool ?? .simple)
     } else if let wavtool {
         engine = .classic(wavtool: wavtool)

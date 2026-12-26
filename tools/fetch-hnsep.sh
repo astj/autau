@@ -1,10 +1,11 @@
 #!/bin/bash
-# Fetches what WORLDLINE-R1.1 needs into a folder: the network that separates voice and noise, and ONNX Runtime for this
-# computer. 230 MB to download, 100 MB to keep.
-#   tools/fetch-hnsep.sh <folder>
+# Fetches what WORLDLINE-R1.1 needs: the network that separates voice and noise, and ONNX Runtime for this computer and,
+# on a Mac, for the iPad app. 180 MB to download.
+#   tools/fetch-hnsep.sh [folder]        by default app/Frameworks, where tools/run-ipad-app.sh looks for it
 set -euo pipefail
-mkdir -p "$1"
-cd "$1"
+folder="${1:-$(dirname "$0")/../app/Frameworks}"
+mkdir -p "$folder"
+cd "$folder"
 
 # Later official builds of ONNX Runtime send usage data to Microsoft.
 version=1.23.2
@@ -25,6 +26,12 @@ case "$(uname -s) $(uname -m)" in
 *) echo "No ONNX Runtime for this computer" >&2; exit 1 ;;
 esac
 unzip -qjo onnxruntime.zip "runtimes/$library"
+if [ "$(uname -s)" = Darwin ]; then
+    unzip -qjo onnxruntime.zip runtimes/ios/native/onnxruntime.xcframework.zip
+    rm -rf onnxruntime.xcframework
+    unzip -qo onnxruntime.xcframework.zip
+    rm onnxruntime.xcframework.zip
+fi
 unzip -qp onnxruntime.zip LICENSE > LICENSE-onnxruntime
 unzip -qp onnxruntime.zip ThirdPartyNotices.txt > ThirdPartyNotices-onnxruntime.txt
 unzip -qp hnsep.zip LICENSE > LICENSE-hnsep

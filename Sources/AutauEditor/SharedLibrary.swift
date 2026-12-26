@@ -13,11 +13,16 @@ public final class SharedLibrary: Sendable {
     public init(folder: URL) { self.folder = folder }
 
     #if canImport(Darwin)
-    /// nil without the entitlement for the group.
+    /// nil without the entitlement for the group, like the next one.
     public convenience init?() {
-        guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group) else { return nil }
+        guard let folder = Self.container else { return nil }
         self.init(folder: folder.appendingPathComponent("Library/autau", isDirectory: true))
     }
+
+    /// For what both can do without. Unlike the rest, the extension writes there too.
+    public static var caches: URL? { container?.appendingPathComponent("Library/Caches", isDirectory: true) }
+
+    private static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) }
     #endif
 
     /// For the extension.

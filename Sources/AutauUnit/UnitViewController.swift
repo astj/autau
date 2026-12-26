@@ -1,18 +1,21 @@
 #if canImport(CoreAudioKit)
 import AudioToolbox
+import AutauCore
 import AutauEditor
 import CoreAudioKit
 import SwiftUI
 
-/// What the extension names as its principal class: makes the Audio Unit, and shows the editor for it.
-@objc(AutauUnitViewController)
-public final class UnitViewController: AUViewController, AUAudioUnitFactory {
+/// Makes the Audio Unit, and shows the editor for it. The extension names a subclass as its principal class.
+open class UnitViewController: AUViewController, AUAudioUnitFactory {
+    /// What WORLDLINE-R1.1 needs.
+    open nonisolated class var separator: HarmonicSeparator? { nil }
+
     private var unit: AutauAudioUnit?
     private var isShown = false
 
     /// Hosts call this on any thread, before or after the view is there.
     public nonisolated func createAudioUnit(with description: AudioComponentDescription) throws -> AUAudioUnit {
-        let unit = try AutauAudioUnit(componentDescription: description, library: SharedLibrary()?.library)
+        let unit = try AutauAudioUnit(componentDescription: description, library: SharedLibrary()?.library, separator: Self.separator)
         DispatchQueue.main.async {
             self.unit = unit
             self.show()
@@ -21,10 +24,10 @@ public final class UnitViewController: AUViewController, AUAudioUnitFactory {
     }
 
     #if os(macOS)
-    public override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 960, height: 560)) }
+    open override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 960, height: 560)) }
     #endif
 
-    public override func viewDidLoad() {
+    open override func viewDidLoad() {
         super.viewDidLoad()
         preferredContentSize = CGSize(width: 960, height: 560)
         show()
@@ -35,7 +38,10 @@ public final class UnitViewController: AUViewController, AUAudioUnitFactory {
         isShown = true
         let model = EditorModel(instrument: unit.instrument)
         model.isPositionMissing = { [weak unit] in unit?.isPositionMissing ?? false }
-        if unit.library != nil { model.voicebankAdvice = "autau アプリで取り込んでください。" }
+        if unit.library != nil {
+            model.voicebankAdvice = "autau アプリで取り込んでください。"
+            model.preparationAdvice = "autau アプリの音源の一覧で準備してください。"
+        }
         let content = UnitView(model: model, library: unit.library)
         #if os(macOS)
         let controller = NSHostingController(rootView: content)

@@ -1,5 +1,6 @@
 import AutauCore
 import AutauEditor
+import Separation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -82,13 +83,18 @@ struct VoicebankList: View {
                     Button { isPicking = true } label: { Label("音源を取り込む", systemImage: "square.and.arrow.down") }
                     Button { workspace.installTestVoicebank() } label: { Label("テスト音源を作る", systemImage: "waveform.badge.plus") }
                 } footer: {
-                    Text("zip ファイルか、oto.ini のあるフォルダを選びます。")
+                    Text("zip ファイルか、oto.ini のあるフォルダを選びます。"
+                        + (Separation.separator == nil ? "" : "音源を長押しすると、WORLDLINE-R1.1 で使う音をまとめて準備できます。"))
                 }
                 .disabled(workspace.activity != nil)
                 if let activity = workspace.activity {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text(activity)
+                        Text(activity).monospacedDigit()
+                        if workspace.preparation != nil {
+                            Spacer()
+                            Button("中止") { workspace.cancelPreparation() }
+                        }
                     }
                 }
                 Section("音源") {
@@ -105,6 +111,7 @@ struct VoicebankList: View {
                             .contentShape(Rectangle())
                         }
                         .swipeActions { Button("削除") { deleted = voicebank.url }.tint(.red) }
+                        .contextMenu { preparation(of: voicebank) }
                     }
                 }
             }
@@ -124,6 +131,13 @@ struct VoicebankList: View {
             } message: { url in
                 Text("「\(url.lastPathComponent)」を使う曲は、音源を選び直すまで鳴りません。DAW のプロジェクトの中で使っている曲も同じです。")
             }
+        }
+    }
+
+    @ViewBuilder private func preparation(of voicebank: SongLibrary.Item) -> some View {
+        if Separation.separator != nil {
+            Button { workspace.prepare(voicebank.url) } label: { Label("WORLDLINE-R1.1 の準備", systemImage: "hourglass") }
+                .disabled(workspace.activity != nil)
         }
     }
 

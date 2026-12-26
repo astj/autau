@@ -94,6 +94,98 @@ struct SeparationTests {
     }
 }
 
+/// How much memory a process has left, to be changed by a test.
+private final class Memory: @unchecked Sendable {
+    var bytes: Int?
+    init(_ bytes: Int?) { self.bytes = bytes }
+}
+
+struct SeparationStoreTests {
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("autau-store-\(UUID().uuidString)")
+    private static let voice = (0..<1000).map { Float(sin(Double($0) / 10)) }
+
+    private var files: [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    /// The harmonic part, and whether the network was asked for it.
+    private func find(_ samples: [Float], limit: Int = 1 << 20) throws -> (result: [Float], isNew: Bool) {
+        let network = EvenMask(real: 0.5)
+        let result = try HarmonicSeparator(network: network, store: SeparationStore(folder: folder, limit: limit)).harmonic(of: samples)
+        return (result, !network.lengths.isEmpty)
+    }
+
+    @Test func keepsResults() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = try find(Self.voice), second = try find(Self.voice)
+        #expect(first.isNew && !second.isNew)
+        #expect(first.result == second.result)
+        var other = Self.voice
+        other[500] += 0.001
+        #expect(try find(other).isNew)
+        #expect(try find([]).result.isEmpty && !find([]).isNew)
+    }
+
+    @Test func damagedFilesAreMadeAgain() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let expected = try find(Self.voice).result
+        let file = try #require(files.first)
+        let whole = try Data(contentsOf: file)
+        var changed = whole
+        changed[2001] ^= 0x40
+        for damaged in [Data(), whole.dropLast(), whole + [0], changed, Data(repeating: 0xFF, count: whole.count)] {
+            try damaged.write(to: file)
+            let again = try find(Self.voice)
+            #expect(again.isNew && again.result == expected)
+            #expect(try Data(contentsOf: file) == whole)
+        }
+    }
+
+    /// With little of it the pieces are shorter, and what comes of them is only used until there is something better.
+    @Test func fitsTheMemory() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let network = EvenMask(real: 0.5), memory = Memory(260 << 20)
+        let separator = HarmonicSeparator(network: network, store: SeparationStore(folder: folder)) { memory.bytes }
+        let samples = (0..<250_000).map { Float(sin(Double($0) / 10)) }
+        let short = try separator.harmonic(of: samples)
+        #expect(short.count == samples.count && zip(short, samples).allSatisfy { abs($0 - $1 / 2) < 1e-6 })
+        let pieces = network.lengths
+        #expect(pieces.count > 1 && pieces.allSatisfy { $0 <= 160 })
+        _ = try separator.harmonic(of: samples)
+        #expect(network.lengths == pieces)
+        memory.bytes = nil
+        _ = try separator.harmonic(of: samples)
+        #expect(network.lengths == pieces + [512])
+        // Now that it is there, no memory is needed.
+        memory.bytes = 0
+        _ = try separator.harmonic(of: samples)
+        #expect(network.lengths == pieces + [512])
+        #expect(throws: HarmonicSeparator.Failure.notEnoughMemory) { try separator.harmonic(of: samples.reversed()) }
+    }
+
+    @Test func dropsTheOldest() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let songs = (0..<3).map { i in Self.voice.map { $0 / Float(i + 2) } }
+        // Each takes 4008 bytes.
+        for (age, song) in zip([10.0, 20], songs) {
+            let known = Set(files.map(\.lastPathComponent))
+            _ = try find(song, limit: 9000)
+            let new = try #require(files.first { !known.contains($0.lastPathComponent) })
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: new.path)
+        }
+        _ = try find(songs[2], limit: 9000)
+        #expect(files.count == 2)
+        #expect(try !find(songs[0]).isNew && !find(songs[2]).isNew && find(songs[1]).isNew)
+    }
+
+    /// A folder that cannot be written to only means that nothing is kept.
+    @Test func worksWithoutAFolder() throws {
+        try Data().write(to: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(try find(Self.voice).result.count == 1000)
+    }
+}
+
 /// WORLDLINE-R1.1 without its network. ReferenceTests compares the real thing.
 struct R11Tests {
     private let score = Score(notes: [Note(position: 960, duration: 480, tone: 57, lyric: "さ"), Note(position: 1440, duration: 480, tone: 60, lyric: "あ")])
@@ -104,7 +196,7 @@ struct R11Tests {
     @Test func soundsLikeR() throws {
         let r = try Renderer(voicebank: voicebank).render(score).audio
         for share: Float in [1, 0.9] {
-            let r11 = try Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: share))).render(score).audio
+            let r11 = try Renderer(voicebank: voicebank, engine: .worldlineR11(HarmonicSeparator(network: EvenMask(real: share)))).render(score).audio
             #expect(r11 != r)
             #expect(abs(r11.count - r.count) < 1000)
             #expect(abs(10 * log10(power(r11) / power(r))) < 3)
@@ -112,8 +204,8 @@ struct R11Tests {
     }
 
     @Test func rendersTheSameEachTime() throws {
-        let first = try Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 0.8))).render(score).audio
-        let second = try Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 0.8))).render(score).audio
+        let first = try Renderer(voicebank: voicebank, engine: .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8)))).render(score).audio
+        let second = try Renderer(voicebank: voicebank, engine: .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8)))).render(score).audio
         #expect(first == second)
     }
 
@@ -121,7 +213,7 @@ struct R11Tests {
         /// How many pieces went through the network for that many phrases with one file, rendered at the same time.
         func pieces(phrases: Int) throws -> Int {
             let network = EvenMask(real: 0.8)
-            let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: network))
+            let renderer = Renderer(voicebank: voicebank, engine: .worldlineR11(HarmonicSeparator(network: network)))
             let score = Score(notes: (0..<phrases).map { Note(position: $0 * 960, duration: 480, tone: 57, lyric: "あ") })
             #expect(renderer.phrases(of: score).phrases.count == phrases)
             _ = try renderer.render(score)
@@ -133,7 +225,7 @@ struct R11Tests {
     }
 
     @Test func voiceParametersWork() throws {
-        let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 0.8)))
+        let renderer = Renderer(voicebank: voicebank, engine: .worldlineR11(HarmonicSeparator(network: EvenMask(real: 0.8))))
         let usual = try renderer.render(score).audio
         for expression in [NoteExpression.gender, .breath, .modulation] {
             var other = score
@@ -145,7 +237,7 @@ struct R11Tests {
 
     /// The same number in every process, or a song would sound a little different each time it is opened.
     @Test func seedsStay() throws {
-        let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 1)))
+        let renderer = Renderer(voicebank: voicebank, engine: .worldlineR11(HarmonicSeparator(network: EvenMask(real: 1))))
         func seed(_ score: Score) throws -> UInt64 { try #require(renderer.phrases(of: score).phrases.first).seed }
         #expect(try seed(score) == 8_370_531_816_828_501_824)
         var later = score
@@ -166,7 +258,7 @@ struct R11Tests {
     @Test func longPhrasesAreLeftOut() {
         let long = Score(notes: [Note(position: 0, duration: 480 * 2 * 180, tone: 57, lyric: "あ")])
         #expect(Renderer(voicebank: voicebank).phrases(of: long).problems.isEmpty)
-        let renderer = Renderer(voicebank: voicebank, separator: HarmonicSeparator(network: EvenMask(real: 1)))
+        let renderer = Renderer(voicebank: voicebank, engine: .worldlineR11(HarmonicSeparator(network: EvenMask(real: 1))))
         #expect(renderer.phrases(of: long).problems == [RenderProblem(noteIndex: 0, kind: .tooLong)])
     }
 }

@@ -15,7 +15,7 @@ nonisolated(unsafe) private let coreFunctions: UnsafePointer<aau_core_functions>
         create: { unit in
             // A window may keep the instrument when the host is done with the unit.
             let unit = UnitReference(unit!)
-            return Unmanaged.passRetained(Instrument { aau_state_changed(unit.pointer) }).toOpaque()
+            return Unmanaged.passRetained(Instrument(separator: Separation.separator) { aau_state_changed(unit.pointer) }).toOpaque()
         },
         destroy: { Unmanaged<Instrument>.fromOpaque($0!).release() },
         kernel: { instrument($0).session.kernel.pointer },

@@ -3,8 +3,8 @@
 import Foundation
 import PackageDescription
 
-// Throwaway: ONNX Runtime in the app. "flags": the script says where it is; "target": Swift Package Manager finds it.
-let probe = ProcessInfo.processInfo.environment["AUTAU_PROBE"]
+/// Whether Frameworks/ has what tools/fetch-hnsep.sh fetches, which WORLDLINE-R1.1 needs. The script that builds says so.
+let hasOnnx = ProcessInfo.processInfo.environment["AUTAU_ONNX"] != nil
 
 /// The simulator takes entitlements from the executable instead of the signature.
 func entitlements(_ file: String) -> [String] {
@@ -21,21 +21,26 @@ let package = Package(
                 linkerSettings: [.linkedFramework("AudioToolbox")]),
         .executableTarget(name: "AutauApp", dependencies: [
             "CPlayer", .product(name: "AutauEditor", package: "autau"), .product(name: "AutauCore", package: "autau"),
-            .product(name: "AutauTestKit", package: "autau"),
-        ] + (probe == nil ? [] : ["COnnxProbe"]), swiftSettings: probe == nil ? [] : [.define("PROBE")],
-            linkerSettings: [.unsafeFlags(entitlements("packaging/autau.entitlements"))]),
+            .product(name: "AutauTestKit", package: "autau"), "Separation",
+        ], linkerSettings: [.unsafeFlags(entitlements("packaging/autau.entitlements"))]),
         // The Audio Unit, which the app has inside.
-        .executableTarget(name: "AutauUnitExtension", dependencies: [.product(name: "AutauUnit", package: "autau")], linkerSettings: [
+        .executableTarget(name: "AutauUnitExtension", dependencies: [
+            .product(name: "AutauUnit", package: "autau"), .product(name: "AutauCore", package: "autau"), "Separation",
+        ], linkerSettings: [
             .linkedFramework("CoreAudioKit"),
             .unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain", "-Xlinker", "-application_extension"]
                 + entitlements("packaging/autau.entitlements")),
         ]),
+        // WORLDLINE-R1.1 for both.
+        .target(name: "Separation", dependencies: [.product(name: "AutauCore", package: "autau"), .product(name: "AutauEditor", package: "autau")]
+            + (hasOnnx ? ["COnnxLinked", .product(name: "AutauOnnx", package: "autau")] : []), swiftSettings: hasOnnx ? [.define("HAS_ONNX")] : []),
         // Stands in for a DAW, which the simulator has none of.
         .executableTarget(name: "AutauHost", dependencies: [], linkerSettings: [
             .linkedFramework("CoreAudioKit"), .unsafeFlags(entitlements("packaging/host.entitlements")),
         ]),
-    ] + (probe == nil ? [] : [
-        .target(name: "COnnxProbe", dependencies: probe == "target" ? ["onnxruntime"] : [],
+    ] + (hasOnnx ? [
+        .target(name: "COnnxLinked", dependencies: ["onnxruntime"],
                 linkerSettings: [.linkedFramework("CoreML"), .linkedFramework("Foundation"), .linkedLibrary("c++")]),
-    ]) + (probe == "target" ? [.binaryTarget(name: "onnxruntime", path: "Frameworks/onnxruntime.xcframework")] : [])
+        .binaryTarget(name: "onnxruntime", path: "Frameworks/onnxruntime.xcframework"),
+    ] : [])
 )

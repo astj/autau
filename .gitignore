@@ -65,5 +65,5 @@ fastlane/test_output
 /tools/reference/bin/
 /tools/reference/obj/
 
-# Fetched by tools/probe-ipad.sh
+# Fetched by tools/fetch-hnsep.sh
 /app/Frameworks/

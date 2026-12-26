@@ -73,7 +73,7 @@ struct ReferenceTests {
     private static let r11Renderers = separator.map { separator in
         Dictionary(uniqueKeysWithValues: TestData.voicebanks.map { voicebank in
             (voicebank.key, [true, false].map { isJapanese in
-                Renderer(voicebank: voicebank.value, phonemizer: isJapanese ? JapanesePhonemizer() : LyricPhonemizer(), separator: separator)
+                Renderer(voicebank: voicebank.value, phonemizer: isJapanese ? JapanesePhonemizer() : LyricPhonemizer(), engine: .worldlineR11(separator))
             })
         })
     }
@@ -82,7 +82,7 @@ struct ReferenceTests {
     private static let separator = hnsepRoot.map { folder in
         let library = ["libonnxruntime.so", "libonnxruntime.dylib"].map(folder.appendingPathComponent)
             .first { FileManager.default.fileExists(atPath: $0.path) }!
-        return HarmonicSeparator(network: try! OnnxNetwork(library: library, model: folder.appendingPathComponent("model.onnx")),
+        return HarmonicSeparator(network: OnnxNetwork(runtime: .library(library), model: folder.appendingPathComponent("model.onnx")),
                                  longestPiece: .max)
     }
 

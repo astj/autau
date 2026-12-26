@@ -13,14 +13,12 @@ extern "C" {
 
 typedef struct aon_network aon_network;
 
-/// `OrtGetApiBase` of the runtime.
-typedef const void *(*aon_get_api_base)(void);
+/// Loads the library of the runtime, which stays until the process ends, and returns what its `OrtGetApiBase` does.
+/// NULL when that fails; `message` then says why.
+const void *aon_load_runtime(const char *library_path, char *message, size_t message_size);
 
-/// Loads the library of the runtime, which stays until the process ends. NULL when that fails; `message` then says why.
-aon_get_api_base aon_load_runtime(const char *library_path, char *message, size_t message_size);
-
-/// NULL when it cannot be loaded.
-aon_network *aon_create(aon_get_api_base get_api_base, const char *model_path, int threads, char *message, size_t message_size);
+/// `api_base`: what `OrtGetApiBase` of the runtime returns. NULL when the network cannot be loaded.
+aon_network *aon_create(const void *api_base, const char *model_path, int threads, char *message, size_t message_size);
 void aon_destroy(aon_network *network);
 
 /// An input or output of a network. `values` has the size that `shape` has.

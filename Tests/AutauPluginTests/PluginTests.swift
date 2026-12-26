@@ -223,6 +223,51 @@ struct PluginTests {
         }
     }
 
+    /// Takes everything for the voice.
+    private struct EvenNetwork: SeparationNetwork {
+        func mask(for spectrum: [Float], frames: Int) throws -> [Float] { spectrum.indices.map { $0 < spectrum.count / 2 ? 1 : 0 } }
+    }
+
+    @Test func renderersCanBeChosen() throws {
+        let instrument = Instrument(separator: HarmonicSeparator(network: EvenNetwork())), plain = Instrument()
+        #expect(instrument.renderers == [.worldlineR, .worldlineR11] && plain.renderers == [.worldlineR])
+        for instrument in [instrument, plain] {
+            instrument.setScore(Sample.score)
+            instrument.setVoicebank(path: Sample.voicebank.path)
+        }
+        func audio(_ instrument: Instrument) -> [Float] {
+            instrument.waitUntilFinished()
+            return instrument.session.mixdown().audio.samples
+        }
+        #expect(instrument.renderer == .worldlineR && audio(instrument) == Sample.audio)
+        instrument.setRenderer(.worldlineR11)
+        let r11 = audio(instrument)
+        #expect(instrument.renderer == .worldlineR11 && r11 != Sample.audio && r11.contains { $0 != 0 })
+
+        // Where it does not work, the song still plays and stays as it is.
+        let state = try instrument.savedState()
+        try plain.restore(state)
+        #expect(plain.renderer == .worldlineR && audio(plain) == Sample.audio)
+        #expect(try Instrument.document(fromSavedState: plain.savedState()).renderer == "WORLDLINE-R1.1")
+        instrument.setRenderer(.worldlineR)
+        #expect(audio(instrument) == Sample.audio)
+        try instrument.restore(state)
+        #expect(audio(instrument) == r11)
+    }
+
+    @Test func readsSongsWithoutARenderer() throws {
+        var document = Instrument.Document()
+        document.score = Sample.score
+        let state = try Instrument.savedState(of: document)
+        #expect(!String(decoding: state, as: UTF8.self).contains("renderer"))
+        #expect(try Instrument.document(fromSavedState: state) == document)
+        // One that is not made yet.
+        document.renderer = "CLASSIC"
+        let instrument = Instrument()
+        try instrument.restore(Instrument.savedState(of: document))
+        #expect(instrument.renderer == .worldlineR && instrument.document.renderer == "CLASSIC")
+    }
+
     /// The window and the audio thread at the same time. Mostly for the thread sanitizer.
     @Test func changesWhilePlaying() async throws {
         let host = Host()

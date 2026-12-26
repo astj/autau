@@ -203,6 +203,15 @@ struct RenderSessionTests {
         Score(notes: lyrics.enumerated().map { Note(position: $0 * 480, duration: 240, tone: 57, lyric: $1) })
     }
 
+    /// OpenUtau has a track in the middle 3 dB lower on each side.
+    @Test func songsAreAtTheLevelOfOpenUtau() throws {
+        let (_, renderer) = song("plain")
+        let score = Score(notes: [Note(position: 960, duration: 480, tone: 57, lyric: "あ")])
+        let phrase = try renderer.render(#require(renderer.phrases(of: score).phrases.first))
+        let audio = try renderer.render(score).audio
+        for (i, sample) in phrase.samples.enumerated() { #expect(abs(audio[phrase.start + i] - sample * 0.70710678) < 1e-6) }
+    }
+
     @Test func playsWhatTheRendererRenders() throws {
         let (score, renderer) = song("plain")
         let session = RenderSession(renderer: renderer)
@@ -290,6 +299,17 @@ struct RenderSessionTests {
         #expect(!session.waitUntilFinished(timeout: 0))
         #expect(session.waitUntilFinished())
         #expect(session.status.isFinished)
+    }
+
+    @Test(arguments: [0, 40 << 20]) func littleMemoryOnlyTakesTime(bytes: Int) {
+        let score = score(["あ", "か", "さ", "た", "な", "あ", "か", "さ"])
+        func audio(_ session: RenderSession) -> [Float] {
+            session.setScore(score)
+            #expect(session.waitUntilFinished(timeout: 60))
+            return session.mixdown().audio.samples
+        }
+        let usual = audio(RenderSession(renderer: song("plain").renderer))
+        #expect(audio(RenderSession(renderer: song("plain").renderer, availableMemory: { bytes })) == usual)
     }
 
     @Test func aBrokenFileOnlySilencesItsPhrase() throws {
