@@ -35,7 +35,7 @@ tools/fetch-hifisampler.sh
 
 ## iPad アプリ
 
-曲を打ち込み、歌詞を入れ、鳴らし、保存して、wav に書き出せます。まだシミュレータでしか動かしていません。Xcode が必要です。
+曲を打ち込み、歌詞を入れ、鳴らし、保存して、wav に書き出せます。実機の iPad では、起動することだけを確かめてあります。Xcode が必要です。
 
 ```
 tools/run-ipad-app.sh <シミュレータの UDID>
